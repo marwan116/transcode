@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Never commit real project IDs or billing accounts.
+project_id = "your-learning-project-id"
+region     = "us-central1"
+
+# Empty until the worker image exists (see the stage 1 runbook).
+worker_image = ""
+
+# Set to enable the monthly budget alert.
+billing_account_id = ""
+budget_amount_usd  = 20

@@ -61,6 +61,8 @@ Relative to the work bucket (`WORK_BUCKET`) or the local runner's work directory
 
 Indices are zero-padded to five digits, so lexical order matches numeric order.
 
+The work bucket deletes objects after 7 days.
+
 ## Ownership
 
 | Module | Defines |
