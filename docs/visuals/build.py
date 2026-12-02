@@ -1,0 +1,626 @@
+"""Build the visual artifact pages: one overview and one page per component.
+
+Diagrams are inline SVG drawn here. The state machine is drawn from
+contracts.status.TRANSITIONS, so it cannot drift from the code. Eval status
+comes from a live pytest run. Component links come from docs/visuals/urls.json,
+which holds the published artifact URLs.
+
+Usage: python docs/visuals/build.py   (writes docs/visuals/out/*.html)
+"""
+
+import html
+import json
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "docs/visuals/out"
+URLS_FILE = ROOT / "docs/visuals/urls.json"
+
+sys.path.insert(0, str(ROOT / "libs/contracts/src"))
+from contracts.presets import RENDITIONS  # noqa: E402
+from contracts.status import TRANSITIONS, JobStatus  # noqa: E402
+
+esc = html.escape
+
+# ---------------------------------------------------------------- page chrome
+
+CSS = """
+:root { color-scheme: light dark; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7;
+        --ok:#1a7f37; --bad:#cf222e; --warn:#9a6700; --accent:#0969da; --plan:#8c959f; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg:#f5f5f7; --muted:#a1a1a6; --line:#3a3a3c; --card:#1c1c1e; --ok:#3fb950; --bad:#f85149;
+          --warn:#d29922; --accent:#58a6ff; --plan:#8b949e; }
+}
+* { box-sizing: border-box; }
+body { margin:0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color:var(--fg); }
+main { max-width: 960px; margin: 0 auto; padding: 28px 20px 64px; }
+h1 { font-size: 28px; margin: 0 0 4px; }
+h2 { font-size: 18px; margin: 34px 0 10px; }
+p.lede { color: var(--muted); margin: 0 0 14px; font-size: 16px; }
+a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); padding: 1px 5px; border-radius: 4px; }
+.nav { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.chip { display:inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+        border: 1px solid currentColor; white-space: nowrap; margin-right: 4px; }
+.c-ok { color: var(--ok); } .c-bad { color: var(--bad); } .c-warn { color: var(--warn); } .c-plan { color: var(--plan); }
+.c-info { color: var(--accent); }
+figure { margin: 14px 0 22px; }
+figure svg { width: 100%; height: auto; display: block; color: var(--fg); }
+figcaption { color: var(--muted); font-size: 13.5px; margin-top: 8px; }
+.box { fill: var(--card); stroke: currentColor; stroke-width: 1.2; }
+.box.hl { stroke: var(--accent); stroke-width: 2.4; fill: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+.box.infra { stroke: var(--muted); stroke-dasharray: 4 3; }
+.box.term { stroke-width: 3; }
+.box.bad { stroke: var(--bad); }
+.edge { stroke: currentColor; stroke-width: 1.4; fill: none; }
+.edge.hl { stroke: var(--accent); stroke-width: 2.4; }
+.edge.dash { stroke-dasharray: 5 4; }
+.dim { opacity: .28; }
+.life { stroke: var(--muted); stroke-dasharray: 3 4; stroke-width: 1; }
+.msg { stroke: currentColor; stroke-width: 1.4; fill: none; }
+.msg.resp { stroke-dasharray: 5 4; stroke: var(--muted); }
+.t1 { font: 600 13px -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: currentColor; }
+.t2 { font: 11px -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: var(--muted); }
+.tl { font: 11.5px -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: currentColor; }
+.tm { font: 11px -apple-system, Segoe UI, Helvetica, Arial, sans-serif; fill: var(--muted); }
+.step { fill: var(--card); stroke: currentColor; stroke-width: 1.2; }
+.step.on { fill: var(--accent); stroke: var(--accent); }
+.step.done { stroke: var(--ok); }
+.bar { fill: var(--line); } .bar-fill { fill: var(--accent); }
+.grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 10px 0 4px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; text-decoration: none; color: var(--fg); display:block; }
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card b { display:block; font-size: 15px; margin-bottom: 2px; }
+.card p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin: 6px 0 14px; }
+th, td { border-bottom: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+.iface { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.iface .kind { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.iface .name { font: 600 13.5px ui-monospace, SFMono-Regular, Menlo, monospace; margin: 2px 0; }
+.iface .desc { font-size: 13.5px; color: var(--muted); }
+h2.sub { font-size: 15px; margin: 22px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.foot { margin-top: 36px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 10px; }
+"""
+
+STATUS_CLASS = {
+    "implemented": "c-ok", "logic implemented": "c-ok", "config draft": "c-warn",
+    "scaffold": "c-warn", "spec only": "c-plan", "planned": "c-plan", "passed": "c-ok",
+    "failed": "c-bad", "error": "c-bad", "skipped": "c-warn",
+}
+
+
+def chip(label: str) -> str:
+    return f'<span class="chip {STATUS_CLASS.get(label, "c-info")}">{esc(label)}</span>'
+
+
+def page(title: str, lede: str, nav: str, body: str, source: str) -> str:
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)}</title>
+<style>{CSS}</style></head>
+<body><main>
+<div class="nav">{nav}</div>
+<h1>{esc(title)}</h1>
+<p class="lede">{esc(lede)}</p>
+{body}
+<p class="foot">Generated from <code>{esc(source)}</code> by <code>docs/visuals/build.py</code>. Eval results come from a live pytest run.</p>
+</main></body></html>"""
+
+
+# ---------------------------------------------------------------- SVG helpers
+
+_uid = 0
+
+
+def _next_id(prefix: str) -> str:
+    global _uid
+    _uid += 1
+    return f"{prefix}{_uid}"
+
+
+def _arrow_defs(marker_id: str) -> str:
+    return (
+        f'<defs><marker id="{marker_id}" viewBox="0 0 10 10" refX="9" refY="5" '
+        'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+        '<path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>'
+    )
+
+
+def _figure(svg: str, caption: str) -> str:
+    return f"<figure>{svg}<figcaption>{esc(caption)}</figcaption></figure>"
+
+
+# ---------------------------------------------------------------- system map
+
+NODE_W, NODE_H = 150, 56
+NODES = {
+    "auth":         dict(t="Firebase Auth", s="Google sign-in", x=30,  y=30,  comp="infra"),
+    "ui":           dict(t="UI",            s="Firebase Hosting", x=30,  y=140, comp="ui"),
+    "gateway":      dict(t="Gateway",       s="API Gateway · JWT", x=230, y=140, comp="gateway"),
+    "api":          dict(t="API",           s="Cloud Run · private", x=430, y=140, comp="api"),
+    "firestore":    dict(t="Firestore",     s="jobs · limits", x=630, y=140, comp="infra"),
+    "gcs_raw":      dict(t="GCS raw",       s="source.mp4", x=30,  y=270, comp="infra"),
+    "splitter":     dict(t="Splitter",      s="Cloud Run", x=230, y=270, comp="splitter"),
+    "pubsub_tasks": dict(t="Pub/Sub",       s="transcode-tasks", x=430, y=270, comp="infra"),
+    "worker":       dict(t="Worker × N",    s="Cloud Run", x=630, y=270, comp="worker"),
+    "gcs_work":     dict(t="GCS work",      s="segments · outputs", x=830, y=270, comp="infra"),
+    "finalizer":    dict(t="Finalizer",     s="Cloud Run", x=430, y=400, comp="finalizer"),
+    "pubsub_final": dict(t="Pub/Sub",       s="finalize-jobs", x=630, y=400, comp="infra"),
+    "gcs_out":      dict(t="GCS outputs",   s="final MP4s", x=230, y=400, comp="infra"),
+}
+# (from, to, label, dashed)
+EDGES = [
+    ("auth", "ui", "sign in", False),
+    ("ui", "gateway", "API", False),
+    ("ui", "gcs_raw", "upload via signed policy", True),
+    ("gateway", "api", "uid", False),
+    ("api", "firestore", "limits", False),
+    ("gcs_raw", "splitter", "event", False),
+    ("splitter", "pubsub_tasks", "tasks", False),
+    ("pubsub_tasks", "worker", "push", False),
+    ("worker", "gcs_work", "write", False),
+    ("worker", "firestore", "done counter", False),
+    ("worker", "pubsub_final", "last task", False),
+    ("pubsub_final", "finalizer", "push", False),
+    ("finalizer", "gcs_out", "concat", False),
+]
+MAP_COMPONENTS = {"ui", "gateway", "api", "splitter", "worker", "finalizer"}
+
+
+def _edge_points(a: dict, b: dict) -> tuple[float, float, float, float]:
+    if a["y"] == b["y"]:
+        cy = a["y"] + NODE_H / 2
+        if b["x"] > a["x"]:
+            return a["x"] + NODE_W, cy, b["x"], cy
+        return a["x"], cy, b["x"] + NODE_W, cy
+    cx = a["x"] + NODE_W / 2
+    if b["y"] > a["y"]:
+        return cx, a["y"] + NODE_H, cx, b["y"]
+    return cx, a["y"], cx, b["y"] + NODE_H
+
+
+def system_map(highlight: frozenset = frozenset(), links: dict | None = None, caption: str = "") -> str:
+    """Draw the whole system; nodes of the highlighted components stay bright and their neighbours stay readable."""
+    links = links or {}
+    related = set(highlight)
+    for a, b, _, _ in EDGES:
+        if NODES[a]["comp"] in highlight or NODES[b]["comp"] in highlight:
+            related.update({a, b})
+    marker = _next_id("arrM")
+    parts = [_arrow_defs(marker)]
+    for a, b, label, dashed in EDGES:
+        na, nb = NODES[a], NODES[b]
+        x1, y1, x2, y2 = _edge_points(na, nb)
+        hot = na["comp"] in highlight or nb["comp"] in highlight
+        cls = "edge" + (" hl" if hot else "") + (" dash" if dashed else "")
+        dim = "" if (a in related and b in related) or not highlight else " dim"
+        parts.append(
+            f'<g class="{dim.strip()}"><line class="{cls}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" '
+            f'marker-end="url(#{marker})"/>'
+        )
+        if y1 == y2:
+            parts.append(f'<text class="tm" x="{(x1 + x2) / 2}" y="{y1 - 30}" text-anchor="middle">{esc(label)}</text>')
+        else:
+            parts.append(f'<text class="tm" x="{x1 + 8}" y="{(y1 + y2) / 2 + 4}">{esc(label)}</text>')
+        parts.append("</g>")
+    for key, n in NODES.items():
+        hot = key in highlight or n["comp"] in highlight
+        cls = "box" + (" hl" if hot else "") + (" infra" if n["comp"] == "infra" else "")
+        dim = "" if (key in related or not highlight) else " dim"
+        body = (
+            f'<rect class="{cls}" x="{n["x"]}" y="{n["y"]}" width="{NODE_W}" height="{NODE_H}" rx="8"/>'
+            f'<text class="t1" x="{n["x"] + NODE_W / 2}" y="{n["y"] + 24}" text-anchor="middle">{esc(n["t"])}</text>'
+            f'<text class="t2" x="{n["x"] + NODE_W / 2}" y="{n["y"] + 41}" text-anchor="middle">{esc(n["s"])}</text>'
+        )
+        href = links.get(n["comp"]) if n["comp"] in MAP_COMPONENTS else None
+        if href:
+            body = f'<a href="{esc(href)}">{body}</a>'
+        parts.append(f'<g class="{dim.strip()}">{body}</g>')
+    label = esc(caption or "System map")
+    svg = (
+        f'<svg viewBox="0 0 1000 480" role="img" aria-label="{label}">' + "".join(parts) + "</svg>"
+    )
+    return svg
+
+
+# ---------------------------------------------------------------- sequences
+
+def sequence(participants: list[str], steps: list[tuple[str, str, str, str]], caption: str) -> str:
+    """Draw lifelines and messages. A step is (from, to, label, kind); kind is req, resp or self."""
+    n = len(participants)
+    width = 1000
+    gap = (width - 180) / (n - 1)
+    xs = {p: 90 + i * gap for i, p in enumerate(participants)}
+    top = 52
+    row = 44
+    height = top + 30 + row * len(steps) + 20
+    marker = _next_id("arrS")
+    parts = [_arrow_defs(marker)]
+    for p in participants:
+        x = xs[p]
+        parts.append(f'<rect class="box" x="{x - 78}" y="8" width="156" height="34" rx="7"/>')
+        parts.append(f'<text class="t1" x="{x}" y="30" text-anchor="middle">{esc(p)}</text>')
+        parts.append(f'<line class="life" x1="{x}" y1="42" x2="{x}" y2="{height - 8}"/>')
+    for k, (src, dst, label, kind) in enumerate(steps):
+        y = top + 30 + row * k
+        if src == dst:
+            x = xs[src]
+            parts.append(
+                f'<rect class="step" x="{x + 6}" y="{y - 12}" width="{min(170, 8 * len(label) + 14)}" height="22" rx="5"/>'
+                f'<text class="tl" x="{x + 13}" y="{y + 3}">{esc(label)}</text>'
+            )
+            continue
+        cls = "msg resp" if kind == "resp" else "msg"
+        x1, x2 = xs[src], xs[dst]
+        parts.append(
+            f'<line class="{cls}" x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" marker-end="url(#{marker})"/>'
+            f'<text class="tl" x="{(x1 + x2) / 2}" y="{y - 7}" text-anchor="middle">{esc(label)}</text>'
+        )
+    return f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="{esc(caption)}">' + "".join(parts) + "</svg>"
+
+
+# ---------------------------------------------------------------- state machine
+
+def state_machine() -> str:
+    """Draw job statuses and transitions straight from contracts.status.TRANSITIONS."""
+    forward = [JobStatus.AWAITING_UPLOAD, JobStatus.SPLITTING, JobStatus.TRANSCODING,
+               JobStatus.FINALIZING, JobStatus.DONE]
+    box_w, box_h, y = 160, 46, 70
+    pos = {s: (20 + i * 200, y) for i, s in enumerate(forward)}
+    pos[JobStatus.FAILED] = (420, 230)
+    terminal = {JobStatus.DONE, JobStatus.FAILED}
+    marker = _next_id("arrT")
+    parts = [_arrow_defs(marker)]
+    for src, dsts in TRANSITIONS.items():
+        for dst in sorted(dsts, key=lambda s: list(JobStatus).index(s)):
+            sx, sy = pos[src]
+            dx, dy = pos[dst]
+            if dst == JobStatus.FAILED:
+                x1, y1 = sx + box_w / 2, sy + box_h
+                x2, y2 = dx + box_w / 2, dy
+                parts.append(
+                    f'<line class="edge dash" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" marker-end="url(#{marker})"/>'
+                )
+            else:
+                parts.append(
+                    f'<line class="edge" x1="{sx + box_w}" y1="{sy + box_h / 2}" x2="{dx}" y2="{dy + box_h / 2}" '
+                    f'marker-end="url(#{marker})"/>'
+                )
+    for s, (x, yy) in pos.items():
+        cls = "box term" if s in terminal else "box"
+        if s == JobStatus.FAILED:
+            cls += " bad"
+        parts.append(f'<rect class="{cls}" x="{x}" y="{yy}" width="{box_w}" height="{box_h}" rx="8"/>')
+        parts.append(f'<text class="t1" x="{x + box_w / 2}" y="{yy + 28}" text-anchor="middle">{esc(s.value)}</text>')
+    svg = f'<svg viewBox="0 0 1000 300" role="img" aria-label="Job state machine">' + "".join(parts) + "</svg>"
+    return _figure(
+        svg,
+        "Job status moves one stage at a time, and any running stage can fail. DONE and FAILED are terminal, "
+        "so a job can't change after either.",
+    )
+
+
+# ---------------------------------------------------------------- UI stepper
+
+
+# ---------------------------------------------------------------- ladder
+
+def rendition_ladder() -> str:
+    """Draw each rendition as a bar scaled to its width."""
+    parts = []
+    for i, r in enumerate(RENDITIONS):
+        y = 30 + i * 62
+        bar_w = 620 * r.width / 1920
+        parts.append(f'<text class="t1" x="20" y="{y + 16}">{r.name}</text>')
+        parts.append(f'<rect class="box" x="110" y="{y}" width="{bar_w:.0f}" height="30" rx="5"/>')
+        parts.append(
+            f'<text class="tl" x="{110 + bar_w + 10:.0f}" y="{y + 19}">'
+            f'{r.width}×{r.height} · {esc(r.video_bitrate)} video · {esc(r.audio_bitrate)} audio</text>'
+        )
+    svg = f'<svg viewBox="0 0 1000 {30 + len(RENDITIONS) * 62}" role="img" aria-label="Rendition ladder">' + "".join(parts) + "</svg>"
+    return _figure(svg, "Each rendition is one output. Bars are drawn to scale by width, so the 1080p row is the widest.")
+
+
+# ---------------------------------------------------------------- content
+
+def card_list(items: list[tuple[str, str, str]]) -> str:
+    out = []
+    for kind, name, desc in items:
+        out.append(
+            f'<div class="iface"><div class="kind">{esc(kind)}</div>'
+            f'<div class="name">{esc(name)}</div><div class="desc">{esc(desc)}</div></div>'
+        )
+    return "".join(out)
+
+
+def failure_table(rows: list[tuple[str, str]]) -> str:
+    trs = "".join(f"<tr><td>{esc(a)}</td><td>{esc(b)}</td></tr>" for a, b in rows)
+    return f"<table><thead><tr><th>Case</th><th>Behaviour</th></tr></thead><tbody>{trs}</tbody></table>"
+
+
+LAYER_STATUS = {
+    "L1": "implemented", "L2": "implemented", "L3": "implemented",
+    "L4": "planned", "L5": "planned", "L6": "planned", "L7": "planned",
+}
+
+
+def load_junit() -> list[dict]:
+    """Run the eval suite and return one record per test."""
+    junit = OUT / "junit.xml"
+    OUT.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [str(ROOT / ".venv/bin/python"), "-m", "pytest", "-q", f"--junitxml={junit}"],
+        cwd=ROOT, check=False, capture_output=True,
+    )
+    layers = {"test_contracts": "L1", "test_status": "L1", "test_split": "L2",
+              "test_renditions": "L2", "test_pipeline": "L3"}
+    rows = []
+    for case in ET.parse(junit).iter("testcase"):
+        status = "passed"
+        for child in case:
+            if child.tag in ("failure", "error", "skipped"):
+                status = child.tag
+        file = case.get("classname").split(".")[-1]
+        rows.append({
+            "file": file, "layer": layers.get(file, "?"), "name": case.get("name"),
+            "status": status, "time": float(case.get("time") or 0),
+            "doc": _docstring(file, case.get("name").split("[")[0]),
+        })
+    return rows
+
+
+def _docstring(file: str, func: str) -> str:
+    import ast
+    tree = ast.parse((ROOT / "evals" / f"{file}.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == func:
+            return (ast.get_docstring(node) or "").strip()
+    return ""
+
+
+def test_chips(rows: list[dict], files: list[str]) -> str:
+    picked = [r for r in rows if r["file"] in files]
+    if not picked:
+        return "<p>" + chip("planned") + " No tests run yet; see the eval plan.</p>"
+    trs = "".join(
+        f'<tr><td><code>{esc(r["name"])}</code></td><td>{esc(r["doc"])}</td>'
+        f'<td>{chip(r["status"])}</td></tr>'
+        for r in picked
+    )
+    return (
+        "<table><thead><tr><th>Test</th><th>Checks</th><th>Result</th></tr></thead>"
+        f"<tbody>{trs}</tbody></table>"
+    )
+
+
+def planned_block(items: list[tuple[str, str]]) -> str:
+    rows = "".join(f"<tr><td>{esc(a)}</td><td>{esc(b)}</td><td>{chip('planned')}</td></tr>" for a, b in items)
+    return (
+        "<table><thead><tr><th>Layer</th><th>Checks</th><th>Status</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def component_pages(urls: dict, overview_url: str, rows: list[dict]) -> dict[str, str]:
+    """Return the HTML for each component page, keyed by component."""
+    nav = f'<a href="{esc(overview_url)}">← Architecture overview</a>'
+    src = "docs/stages/target/architecture.md, services/*/SPEC.md"
+
+    def nav_links(exclude: str) -> str:
+        return " · ".join(
+            f'<a href="{esc(urls[k])}">{esc(title)}</a>'
+            for k, title in TITLES.items() if k != exclude and k in urls
+        )
+
+    pages = {}
+    for key, spec in SPECS.items():
+        body = [
+            f'<p>{chip(spec["status"])} {spec["status_note"]}</p>',
+            _figure(system_map(frozenset({key}), urls, f"System map with {spec['title']} highlighted"),
+                    spec["map_caption"]),
+        ]
+        body.extend(spec.get("figures", []))
+        body.append('<h2 class="sub">Interfaces</h2>' + card_list(spec["interfaces"]))
+        body.append('<h2 class="sub">Failure modes</h2>' + failure_table(spec["failures"]))
+        if spec.get("planned"):
+            body.append('<h2 class="sub">Planned evals</h2>' + planned_block(spec["planned"]))
+        body.append('<h2 class="sub">Tests in this repo</h2>' + test_chips(rows, spec["test_files"]))
+        body.append(f'<p class="tm">Other components: {nav_links(key)}</p>')
+        pages[key] = page(TITLES[key], spec["lede"], nav, "".join(body), spec["spec_path"] + " (spec text)")
+    pages["_src"] = src
+    return pages
+
+
+TITLES = {
+    "splitter": "Splitter",
+    "worker": "Worker",
+    "finalizer": "Finalizer",
+    "contracts": "Contracts",
+}
+
+SPECS = {
+    "splitter": dict(
+        title="Splitter", status="logic implemented", status_note="Cut logic is implemented and tested. The Cloud Run wrapper is not written.",
+        lede="Cuts an uploaded video into segments and fans out one task per rendition and segment.",
+        spec_path="services/splitter/SPEC.md",
+        map_caption="Eventarc starts the splitter when the upload lands. It writes segments to work storage and publishes tasks.",
+        figures=[_figure(
+            sequence(["Eventarc", "Splitter", "GCS raw", "GCS work", "Pub/Sub", "Firestore"], [
+                ("Eventarc", "Splitter", "object finalized", "req"),
+                ("Splitter", "Firestore", "status → SPLITTING", "req"),
+                ("Splitter", "GCS raw", "download source", "req"),
+                ("Splitter", "Splitter", "probe: video? ≤ 60 min?", "self"),
+                ("Splitter", "GCS work", "upload segments", "req"),
+                ("Splitter", "Firestore", "tasks_total set, TRANSCODING", "req"),
+                ("Splitter", "Pub/Sub", "one message per (rendition, segment)", "req"),
+            ], "Splitting: check the source before downloading it, then cut, then fan out."),
+            "Splitter sequence. A rejected file costs one probe and nothing else.")],
+        interfaces=[
+            ("Eventarc in", "GCS object finalized", "Filter: raw/*/source.mp4"),
+            ("Storage out", "work/{job}/segments/{i}.ts", "Stream copy, cut on keyframes, 10 s target."),
+            ("Pub/Sub out", "transcode-tasks", "TranscodeTask{job_id, rendition, segment_index}"),
+        ],
+        failures=[
+            ("No video stream", "FAILED with not_video. No retry."),
+            ("Longer than 60 min", "FAILED with too_long, rejected before download."),
+            ("Transient GCS or Pub/Sub error", "500. Eventarc retries."),
+            ("Crash between writes", "Task IDs are deterministic, so a retry publishes the same messages again."),
+        ],
+        planned=[("L5", "Duplicate Eventarc delivery leaves one set of tasks")],
+        test_files=["test_split"],
+    ),
+    "worker": dict(
+        title="Worker", status="logic implemented", status_note="Transcode logic is implemented and tested. The HTTP handler and Firestore writes are not.",
+        lede="Transcodes one segment to one rendition, then records progress. Stateless, one task per instance.",
+        spec_path="services/worker/SPEC.md",
+        map_caption="The worker is pushed one task at a time. It records progress in Firestore, and the last task triggers finalization.",
+        figures=[_figure(
+            sequence(["Pub/Sub push", "Worker", "Firestore", "GCS work", "Pub/Sub final"], [
+                ("Pub/Sub push", "Worker", "TranscodeTask", "req"),
+                ("Worker", "Firestore", "txn: skip if DONE, else RUNNING", "req"),
+                ("Worker", "GCS work", "download segment", "req"),
+                ("Worker", "Worker", "ffmpeg, 8 min timeout", "self"),
+                ("Worker", "GCS work", "upload output", "req"),
+                ("Worker", "Firestore", "txn: DONE, tasks_done + 1", "req"),
+                ("Worker", "Pub/Sub final", "FinalizeJob if this was the last task", "req"),
+                ("Worker", "Pub/Sub push", "200 acks the task", "resp"),
+            ], "Each task is idempotent: a duplicate delivery sees DONE and returns without re-running ffmpeg."),
+            "Worker sequence. The transaction on DONE makes redelivery safe.")],
+        interfaces=[
+            ("Push in", "POST /tasks", "Pub/Sub envelope around a TranscodeTask."),
+            ("Storage", "segments → rendition output", "work/{job}/{rendition}/{i}.ts, MPEG-TS, H.264 and AAC."),
+            ("Pub/Sub out", "finalize-jobs", "FinalizeJob{job_id}, published once, by the last task."),
+        ],
+        failures=[
+            ("ffmpeg fails on a valid segment", "500. Retried; after 5 attempts, the dead-letter topic."),
+            ("Segment missing", "200 and the job is marked FAILED. Retrying can't help."),
+            ("Killed mid-task", "No response, so Pub/Sub redelivers and the task runs again from scratch."),
+            ("ffmpeg runs over 8 min", "Killed, counted as a retryable failure."),
+        ],
+        planned=[("L5", "Duplicate delivery produces one output and one counter increment"),
+                 ("L5", "Killed worker is redelivered"),
+                 ("L7", "Tasks per second per instance, scale-out time")],
+        test_files=["test_renditions"],
+    ),
+    "finalizer": dict(
+        title="Finalizer", status="logic implemented", status_note="Concat logic is implemented and tested. The HTTP handler and storage wiring are not.",
+        lede="Joins each rendition's segments into one MP4 and marks the job done.",
+        spec_path="services/finalizer/SPEC.md",
+        map_caption="The finalizer runs once per job, after the last task. It writes one MP4 per rendition to the outputs bucket.",
+        figures=[_figure(
+            sequence(["Pub/Sub push", "Finalizer", "Firestore", "GCS work", "GCS outputs"], [
+                ("Pub/Sub push", "Finalizer", "FinalizeJob", "req"),
+                ("Finalizer", "Firestore", "skip if DONE, else FINALIZING", "req"),
+                ("Finalizer", "GCS work", "download segments, per rendition", "req"),
+                ("Finalizer", "Finalizer", "concat, stream copy", "self"),
+                ("Finalizer", "GCS outputs", "upload final MP4", "req"),
+                ("Finalizer", "Firestore", "DONE, output keys", "req"),
+            ], "One rendition at a time, so memory stays flat no matter how many renditions a job has."),
+            "Finalizer sequence. A duplicate message exits at the first check.")],
+        interfaces=[
+            ("Push in", "POST /finalize", "Pub/Sub envelope around a FinalizeJob."),
+            ("Storage out", "outputs/{job}/final/{rendition}.mp4", "Signed GET links are issued by the API."),
+        ],
+        failures=[
+            ("Segment missing", "500 for retry; FAILED once the retry limit is reached."),
+            ("Concat fails (timestamps don't join)", "FAILED with the ffmpeg error."),
+            ("Crash after upload, before status write", "Rerun overwrites the same fixed key."),
+        ],
+        planned=[("L5", "Duplicate FinalizeJob doesn't re-upload or double-mark the job")],
+        test_files=["test_pipeline"],
+    ),
+    "contracts": dict(
+        title="Contracts", status="implemented", status_note="Presets, statuses, messages and keys are implemented and tested.",
+        lede="The shared vocabulary every service imports: rendition presets, job statuses, message bodies and object keys.",
+        spec_path="libs/contracts/SPEC.md",
+        map_caption="Every service imports the contracts. The contracts are a library, not a deployed service, so no node is highlighted.",
+        figures=[state_machine(), rendition_ladder()],
+        interfaces=[
+            ("Python", "contracts.status", "JobStatus, TRANSITIONS, check_transition, percent"),
+            ("Python", "contracts.presets", "RENDITIONS: 1080p, 720p, 480p"),
+            ("Python", "contracts.messages", "TranscodeTask, FinalizeJob, JSON with sorted keys"),
+            ("Python", "contracts.paths", "segment_key, rendition_segment_key, final_key"),
+        ],
+        failures=[
+            ("Illegal status transition", "ValueError from check_transition, before any write."),
+            ("Unknown rendition name", "KeyError from by_name."),
+            ("percent for an unfinished job", "Capped at 99, so 100 means DONE."),
+        ],
+        planned=[],
+        test_files=["test_contracts", "test_status"],
+    ),
+}
+
+
+def overview(urls: dict, rows: list[dict]) -> str:
+    nav = '<span class="tm">Architecture overview</span>'
+    cards = []
+    for key, title in TITLES.items():
+        spec = SPECS[key]
+        href = urls.get(key, "#")
+        cards.append(
+            f'<a class="card" href="{esc(href)}"><b>{esc(title)}</b>{chip(spec["status"])}'
+            f'<p>{esc(spec["lede"])}</p></a>'
+        )
+    counts = {s: sum(r["status"] == s for r in rows) for s in ("passed", "failed", "error", "skipped")}
+    stats = (
+        f'<p>Live run: {len(rows)} tests, {counts["passed"]} passed, '
+        f'{counts["failed"] + counts["error"]} failed, {counts["skipped"]} skipped.</p>'
+    )
+    layers = [
+        ("L1", "Contracts: keys, presets, messages, job statuses, percent"),
+        ("L2", "Media: segments cover the source; renditions match presets"),
+        ("L3", "Pipeline: one MP4 per rendition, at source length"),
+        ("L4", "API and security: auth, ownership, rate limits, signed policy"),
+        ("L5", "Failure injection: duplicates, killed workers, poison input"),
+        ("L6", "UI end to end: sign in, upload, poll to DONE"),
+        ("L7", "Load: p95 completion, tasks per second, gateway latency"),
+    ]
+    layer_rows = "".join(
+        f"<tr><td>{lid}</td><td>{esc(desc)}</td><td>{chip(LAYER_STATUS[lid])}</td></tr>"
+        for lid, desc in layers
+    )
+    body = (
+        _figure(system_map(frozenset(), urls, "System map. Each component links to its own page."),
+                "The whole system. Each component links to its own page. Dashed lines are the user's direct uploads; "
+                "everything else is service to service.")
+        + '<h2>Components</h2><div class="grid">' + "".join(cards) + "</div>"
+        + '<h2>Job lifecycle</h2>' + state_machine()
+        + '<h2>How it is tested</h2>'
+        + "<table><thead><tr><th>Layer</th><th>What it proves</th><th>Status</th></tr></thead>"
+        + f"<tbody>{layer_rows}</tbody></table>" + stats
+        + '<h2>Decisions</h2><table><tbody>'
+        + "<tr><td>Identity</td><td>Firebase Auth, Google sign-in only. Outside users need no GCP role.</td></tr>"
+        + "<tr><td>Gateway</td><td>Verifies the token. Per-user limits live in the API, using Firestore counters, so the project still scales to zero.</td></tr>"
+        + "<tr><td>Uploads</td><td>The browser posts straight to storage with a signed policy. No video bytes pass through Cloud Run.</td></tr>"
+        + "<tr><td>Progress</td><td>Polling with ETags. Most polls return 304.</td></tr>"
+        + "</tbody></table>"
+    )
+    return page(
+        "Transcode: architecture",
+        "Async video transcoding on Cloud Run and Pub/Sub, open to any user with a Google account. Start here.",
+        nav,
+        body,
+        "docs/stages/target/architecture.md, docs/stages/target/evals.md, services/*/SPEC.md",
+    )
+
+
+def main() -> None:
+    urls = json.loads(URLS_FILE.read_text()) if URLS_FILE.exists() else {}
+    overview_url = urls.get("overview", "#")
+    rows = load_junit()
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "overview.html").write_text(overview(urls, rows))
+    pages = component_pages(urls, overview_url, rows)
+    for key in SPECS:
+        (OUT / f"{key}.html").write_text(pages[key])
+    print(f"wrote {len(SPECS) + 1} pages to {OUT}")
+
+
+if __name__ == "__main__":
+    main()
