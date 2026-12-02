@@ -5,3 +5,8 @@ __pycache__/
 *.ts
 *.egg-info/
 docs/visuals/out/
+infra/mvp/.terraform/
+infra/mvp/*.tfstate
+infra/mvp/*.tfstate.*
+infra/mvp/terraform.tfvars
+infra/mvp/*.tfplan

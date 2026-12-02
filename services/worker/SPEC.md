@@ -1,19 +1,46 @@
-# Worker
+# Worker service
 
-Library `worker.transcode`. Transcodes one source segment to one rendition. Used by the local runner (`scripts/run_local.py`).
+HTTP service for Pub/Sub push. Transcodes one source segment to one rendition. Stateless: no database, so a repeated delivery re-runs the task and overwrites the same output key.
+
+## Trigger
+
+A Pub/Sub push delivery → `POST /tasks`. The body is a `TranscodeTask` in the Pub/Sub envelope.
+
+## Input and output
+
+- Reads `{job_id}/segments/{index:05d}.ts` from the bucket named by `WORK_BUCKET`.
+- Writes `{job_id}/{rendition}/{index:05d}.ts` to the same bucket (MPEG-TS, H.264, AAC).
 
 ## Behaviour
 
-`transcode_segment(src, rendition, dst)`:
+1. Decode the envelope and the task, and look up the rendition. A malformed body or unknown rendition returns `200` and is dropped with a log line. A `200` acks the message, so Pub/Sub doesn't retry it.
+2. Download the source segment. If it's missing, return `200`: a retry can't fix it.
+3. Transcode with `worker.transcode.transcode_segment` (scale and pad to the preset frame, libx264 `veryfast`, AAC).
+4. Upload the output and return `204`.
 
-1. Scales the video to fit the preset frame and pads it to fill the frame, so the aspect ratio holds.
-2. Encodes H.264 with libx264 `veryfast` at the preset's video bitrate, and AAC at its audio bitrate.
-3. Writes `dst` as MPEG-TS, so segments can later be joined by stream copy, and returns `dst`.
+## Retry and failure
 
-## Limits
+| Case | Result |
+|---|---|
+| ffmpeg fails or runs past 480 s | Return `500`, so Pub/Sub retries it. |
+| Input segment missing | Return `200`, log an error. |
+| Instance killed mid-task | No response. Pub/Sub redelivers and the task runs from scratch. |
+| Duplicate delivery | The task runs again and overwrites the same output key. |
 
-- ffmpeg failure raises `subprocess.CalledProcessError`.
+## Constraints
+
+- ffmpeg runs under a 480 s timeout per task, inside Pub/Sub's 600 s maximum push deadline.
+- The worker processes untrusted media. The image (`services/worker/Dockerfile`) runs as a non-root user.
+
+## Code
+
+| Module | Does |
+|---|---|
+| `worker.app` | FastAPI app, `POST /tasks`, maps outcomes to status codes |
+| `worker.transcode` | ffmpeg command for one segment and one preset |
+| `worker.storage` | `LocalStore` (tests) and `GcsStore` (Cloud Run), download and upload by key |
 
 ## Evals
 
 - L2 `evals/test_renditions.py`: each preset's output matches its size, codec and duration.
+- `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`.

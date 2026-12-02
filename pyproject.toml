@@ -3,7 +3,11 @@ name = "transcode"
 version = "0.1.0"
 description = "Async video transcoding on Google Cloud (learning project)"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "google-cloud-storage>=2.18",
+]
 
 [tool.uv]
 package = false
@@ -12,6 +16,10 @@ package = false
 dev = [
     "pytest>=8",
     "static-ffmpeg>=2.13",
+    "httpx>=0.27",
+]
+gcp = [
+    "google-cloud-pubsub>=2.21",
 ]
 
 [tool.pytest.ini_options]
@@ -25,4 +33,5 @@ pythonpath = [
 ]
 markers = [
     "slow: runs ffmpeg on the full-length fixture",
+    "cloud: needs a deployed GCP stack; set TRANSCODE_WORK_BUCKET and TRANSCODE_JOB_ID",
 ]
