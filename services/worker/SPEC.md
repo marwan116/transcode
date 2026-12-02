@@ -45,3 +45,4 @@ Pub/Sub push subscription `transcode-tasks-push` → `POST /tasks`. The body is 
 
 - L2 `evals/test_renditions.py`: each preset's output matches its size, codec and duration.
 - `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`.
+- `evals/test_mvp_cloud.py` (`make verify`): every rendition segment of a published job matches its preset on a deployed stack.

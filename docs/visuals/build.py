@@ -10,6 +10,8 @@ Usage: python docs/visuals/build.py   (writes docs/visuals/out/*.html)
 
 import html
 import json
+import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -358,7 +360,8 @@ def load_junit() -> list[dict]:
         cwd=ROOT, check=False, capture_output=True,
     )
     layers = {"test_contracts": "L1", "test_status": "L1", "test_split": "L2",
-              "test_renditions": "L2", "test_pipeline": "L3"}
+              "test_renditions": "L2", "test_pipeline": "L3",
+              "test_worker_app": "L2", "test_mvp_cloud": "cloud"}
     rows = []
     for case in ET.parse(junit).iter("testcase"):
         status = "passed"
@@ -475,7 +478,7 @@ SPECS = {
         test_files=["test_split"],
     ),
     "worker": dict(
-        title="Worker", status="logic implemented", status_note="Transcode logic is implemented and tested. The HTTP handler and Firestore writes are not.",
+        title="Worker", status="logic implemented", status_note="Transcode logic and the HTTP push handler are implemented and tested. Firestore writes are not yet.",
         lede="Transcodes one segment to one rendition, then records progress. Stateless, one task per instance.",
         spec_path="services/worker/SPEC.md",
         map_caption="The worker is pushed one task at a time. It records progress in Firestore, and the last task triggers finalization.",
@@ -505,7 +508,7 @@ SPECS = {
         planned=[("L5", "Duplicate delivery produces one output and one counter increment"),
                  ("L5", "Killed worker is redelivered"),
                  ("L7", "Tasks per second per instance, scale-out time")],
-        test_files=["test_renditions"],
+        test_files=["test_renditions", "test_worker_app"],
     ),
     "finalizer": dict(
         title="Finalizer", status="logic implemented", status_note="Concat logic is implemented and tested. The HTTP handler and storage wiring are not.",
@@ -557,6 +560,209 @@ SPECS = {
 }
 
 
+# ---------------------------------------------------------------- stage 1 (MVP)
+
+MVP_NODES = {
+    "script": dict(t="Publish script", s="mvp_publish.py", x=30, y=60, kind="actor"),
+    "topic": dict(t="Pub/Sub", s="transcode-tasks", x=290, y=60, kind="svc"),
+    "sub": dict(t="Push subscription", s="OIDC · 5 tries", x=550, y=60, kind="svc"),
+    "worker": dict(t="Worker", s="Cloud Run · POST /tasks", x=810, y=60, kind="comp"),
+    "gcs": dict(t="GCS work bucket", s="segments · outputs", x=550, y=260, kind="svc"),
+    "dlq": dict(t="Dead-letter topic", s="transcode-tasks-dlq", x=290, y=260, kind="svc"),
+    "registry": dict(t="Artifact Registry", s="worker image", x=810, y=260, kind="svc"),
+}
+MVP_EDGES = [
+    ("script", "topic", "tasks", False),
+    ("topic", "sub", "push", False),
+    ("sub", "worker", "POST /tasks", False),
+    ("script", "gcs", "segments", False),
+    ("worker", "gcs", "outputs", False),
+    ("sub", "dlq", "after 5 tries", True),
+    ("registry", "worker", "image", False),
+]
+
+# Label positions for the diagonal edges, in viewBox units. Set by hand: each sits
+# beside its line, away from the arrowhead.
+DIAGONAL_LABEL_AT = {
+    ("script", "gcs"): (420, 185),
+    ("sub", "dlq"): (520, 212),
+    ("worker", "gcs"): (790, 185),
+}
+
+RUNBOOK = [
+    ("make test", "Local evals, no cloud spend"),
+    ("make infra-init", "Download providers"),
+    ("make infra-plan", "Read the plan first"),
+    ("make infra-apply", "Create the stack"),
+    ("make deploy", "Build image, then redeploy"),
+    ("make publish", "Publish a test job"),
+    ("make verify", "Check outputs match presets"),
+    ("make teardown", "Destroy everything"),
+]
+
+
+def _clip(cx: float, cy: float, hw: float, hh: float, tx: float, ty: float) -> tuple[float, float]:
+    """Point where the line from a box centre towards (tx, ty) leaves the box."""
+    dx, dy = tx - cx, ty - cy
+    scale = min(hw / abs(dx) if dx else float("inf"), hh / abs(dy) if dy else float("inf"))
+    return cx + dx * scale, cy + dy * scale
+
+
+def stage1_map() -> str:
+    """Draw the MVP: a publish script stands in for the splitter, and tasks flow through Pub/Sub to one worker."""
+    hw, hh = NODE_W / 2, NODE_H / 2
+    marker = _next_id("arrS1")
+    parts = [_arrow_defs(marker)]
+    for a, b, label, dashed in MVP_EDGES:
+        na, nb = MVP_NODES[a], MVP_NODES[b]
+        ca = (na["x"] + hw, na["y"] + hh)
+        cb = (nb["x"] + hw, nb["y"] + hh)
+        x1, y1 = _clip(*ca, hw, hh, *cb)
+        x2, y2 = _clip(*cb, hw, hh, *ca)
+        cls = "edge" + (" dash" if dashed else "")
+        parts.append(
+            f'<line class="{cls}" x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" marker-end="url(#{marker})"/>'
+        )
+        if (a, b) in DIAGONAL_LABEL_AT:
+            lx, ly = DIAGONAL_LABEL_AT[(a, b)]
+            parts.append(f'<text class="tm" x="{lx}" y="{ly}" text-anchor="middle">{esc(label)}</text>')
+        elif abs(x2 - x1) >= abs(y2 - y1):
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            parts.append(f'<text class="tm" x="{mx:.0f}" y="{my - 8:.0f}" text-anchor="middle">{esc(label)}</text>')
+        else:
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            parts.append(f'<text class="tm" x="{mx + 8:.0f}" y="{my:.0f}">{esc(label)}</text>')
+    for key, n in MVP_NODES.items():
+        cls = {"comp": "box hl", "actor": "box infra", "svc": "box"}[n["kind"]]
+        parts.append(
+            f'<rect class="{cls}" x="{n["x"]}" y="{n["y"]}" width="{NODE_W}" height="{NODE_H}" rx="8"/>'
+            f'<text class="t1" x="{n["x"] + hw}" y="{n["y"] + 24}" text-anchor="middle">{esc(n["t"])}</text>'
+            f'<text class="t2" x="{n["x"] + hw}" y="{n["y"] + 41}" text-anchor="middle">{esc(n["s"])}</text>'
+        )
+    return f'<svg viewBox="0 0 1000 340" role="img" aria-label="MVP flow">' + "".join(parts) + "</svg>"
+
+
+def runbook_map() -> str:
+    """Draw the eight runbook steps as a snake: left to right, then right to left."""
+    box_w, box_h = 220, 74
+    parts = []
+    positions = []
+    for i in range(len(RUNBOOK)):
+        row, col = divmod(i, 4)
+        col = col if row == 0 else 3 - col
+        positions.append((30 + col * 245, 20 + row * 120))
+    marker = _next_id("arrRB")
+    parts.append(_arrow_defs(marker))
+    for i in range(len(RUNBOOK) - 1):
+        (x1, y1), (x2, y2) = positions[i], positions[i + 1]
+        if y1 == y2:
+            sx = x1 + box_w if x2 > x1 else x1
+            ex = x2 if x2 > x1 else x2 + box_w
+            yy = y1 + box_h / 2
+            parts.append(f'<line class="edge" x1="{sx}" y1="{yy}" x2="{ex}" y2="{yy}" marker-end="url(#{marker})"/>')
+        else:
+            xx = x1 + box_w / 2
+            parts.append(
+                f'<line class="edge" x1="{xx}" y1="{y1 + box_h}" x2="{xx}" y2="{y2}" marker-end="url(#{marker})"/>'
+            )
+    for (x, y), (cmd, desc) in zip(positions, RUNBOOK):
+        parts.append(f'<rect class="box" x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="8"/>')
+        parts.append(
+            f'<text class="t1" x="{x + 14}" y="{y + 30}" style="font-family:ui-monospace,Menlo,monospace">{esc(cmd)}</text>'
+        )
+        parts.append(f'<text class="t2" x="{x + 14}" y="{y + 52}">{esc(desc)}</text>')
+    return '<svg viewBox="0 0 1000 280" role="img" aria-label="Runbook steps">' + "".join(parts) + "</svg>"
+
+
+def terraform_validate() -> str:
+    """Run terraform validate on the MVP stack and report valid, invalid or not run."""
+    env = {**os.environ, "PATH": f"{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"}
+    try:
+        result = subprocess.run(
+            ["terraform", f"-chdir={ROOT / 'infra/mvp'}", "validate", "-json"],
+            capture_output=True, text=True, timeout=120, env=env,
+        )
+        data = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "not run"
+    return "valid" if data.get("valid") else "invalid"
+
+
+def terraform_inventory() -> list[tuple[str, str, str]]:
+    """List the resources and data sources declared in infra/mvp/main.tf."""
+    text = (ROOT / "infra/mvp/main.tf").read_text()
+    return re.findall(r'^(resource|data) "([^"]+)" "([^"]+)"', text, re.M)
+
+
+def stage1_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
+    validate = terraform_validate()
+    inventory = terraform_inventory()
+    inv_rows = "".join(
+        f"<tr><td>{kind}</td><td><code>{esc(rtype)}</code></td><td><code>{esc(name)}</code></td></tr>"
+        for kind, rtype, name in inventory
+    )
+    body = (
+        f'<p>{chip("code done")} {chip("deploy pending")} '
+        f'The code, Terraform and eval gate are ready. A deploy needs a GCP project with billing linked.</p>'
+        + _figure(stage1_map(), "The MVP. A script stands in for the splitter. Tasks flow through Pub/Sub into one "
+                  "Cloud Run worker, and tasks that keep failing go to a dead-letter topic.")
+        + '<h2 class="sub">Runbook</h2>'
+        + _figure(runbook_map(), "Eight steps from a clean checkout to a verified job, then teardown. "
+                  "Each step is one make target.")
+        + '<h2 class="sub">Infrastructure as code</h2>'
+        + f'<p>{chip("implemented")} <code>terraform validate</code>: {chip("passed" if validate == "valid" else "failed" if validate == "invalid" else "skipped")} '
+        + f'{len(inventory)} resources and data sources in <code>infra/mvp/main.tf</code>. Plan and apply need your project.</p>'
+        + f"<table><thead><tr><th>Kind</th><th>Type</th><th>Name</th></tr></thead><tbody>{inv_rows}</tbody></table>"
+        + '<h2 class="sub">Interfaces</h2>'
+        + card_list([
+            ("HTTP", "POST /tasks", "Pub/Sub push envelope. 204 on success, 200 to drop bad input, 500 to retry."),
+            ("Pub/Sub", "transcode-tasks", "TranscodeTask JSON, one message per (rendition, segment)."),
+            ("Storage", "work/{job}/segments/ → {rendition}/", "Reads source segments, writes transcoded ones."),
+        ])
+        + '<h2 class="sub">Failure modes</h2>'
+        + failure_table([
+            ("Malformed body or unknown rendition", "Acked with 200 and dropped. A retry cannot fix it."),
+            ("Segment missing", "Acked with 200 and logged."),
+            ("ffmpeg fails or times out (480 s)", "500. Pub/Sub retries; after 5 tries the task goes to the dead-letter topic."),
+            ("Instance killed mid-task", "Pub/Sub redelivers; the output key is fixed, so the rerun overwrites it."),
+        ])
+        + '<h2 class="sub">Tests in this repo</h2>'
+        + test_chips(rows, ["test_worker_app", "test_mvp_cloud"])
+        + '<p class="tm">The cloud eval is skipped until a deployed stack and a job ID are provided. '
+        + "Run <code>make verify JOB=…</code> after <code>make publish</code>.</p>"
+        + '<h2 class="sub">Cost</h2>'
+        + "<p>Idle cost is near zero, since Cloud Run scales to zero and outputs expire after 7 days. "
+        + "Set <code>billing_account_id</code> to get budget alerts at 50%, 90% and 100%.</p>"
+    )
+    nav = f'<a href="{esc(overview_url)}">← Architecture overview</a>'
+    return page(
+        "Stage 1: MVP",
+        "Worker on Cloud Run, fed by Pub/Sub push. No splitter, API, gateway or UI yet.",
+        nav,
+        body,
+        "docs/stages/01-mvp.md, infra/mvp/, services/worker/",
+    )
+
+
+def roadmap_html() -> str:
+    stages = [
+        ("0. Local", "Transcode logic, splitter, finalizer and a local runner", "done"),
+        ("1. MVP", "Worker on Cloud Run, fed by Pub/Sub push, with Terraform", "code done"),
+        ("2. Pipeline", "Splitter on Eventarc, finalizer, outputs in GCS", "planned"),
+        ("3. Jobs", "API and Firestore state, progress counter", "planned"),
+        ("4. Public", "Gateway with Firebase auth, UI, per-user limits", "planned"),
+        ("5. Scale", "Load tests and failure injection", "planned"),
+    ]
+    trs = "".join(
+        f"<tr><td>{esc(name)}</td><td>{esc(desc)}</td><td>{chip(status)}</td></tr>"
+        for name, desc, status in stages
+    )
+    return (
+        "<table><thead><tr><th>Stage</th><th>Adds</th><th>Status</th></tr></thead>"
+        f"<tbody>{trs}</tbody></table>"
+    )
+
+
 def overview(urls: dict, rows: list[dict]) -> str:
     nav = '<span class="tm">Architecture overview</span>'
     cards = []
@@ -590,6 +796,8 @@ def overview(urls: dict, rows: list[dict]) -> str:
                 "The whole system. Each component links to its own page. Dashed lines are the user's direct uploads; "
                 "everything else is service to service.")
         + '<h2>Components</h2><div class="grid">' + "".join(cards) + "</div>"
+        + '<h2>Roadmap</h2>' + roadmap_html()
+        + (f'<p>Stage pages: <a href="{esc(urls["stage1"])}">Stage 1: MVP</a></p>' if "stage1" in urls else "")
         + '<h2>Job lifecycle</h2>' + state_machine()
         + '<h2>How it is tested</h2>'
         + "<table><thead><tr><th>Layer</th><th>What it proves</th><th>Status</th></tr></thead>"
@@ -619,7 +827,8 @@ def main() -> None:
     pages = component_pages(urls, overview_url, rows)
     for key in SPECS:
         (OUT / f"{key}.html").write_text(pages[key])
-    print(f"wrote {len(SPECS) + 1} pages to {OUT}")
+    (OUT / "stage1.html").write_text(stage1_page(urls, overview_url, rows))
+    print(f"wrote {len(SPECS) + 2} pages to {OUT}")
 
 
 if __name__ == "__main__":

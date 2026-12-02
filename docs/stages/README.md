@@ -1,0 +1,20 @@
+# Stages
+
+The system is built in stages. Each stage ends with a working, testable system, and each has its own spec, runbook, evals, and visual page. Nothing from a later stage is deployed before the earlier one passes its gate.
+
+| Stage | Adds | Gate | Status |
+|---|---|---|---|
+| 0. Local | Transcode logic, splitter, finalizer, contracts, local runner | L1–L3 pass locally | done |
+| 1. MVP | Worker on Cloud Run, fed by Pub/Sub push, with Terraform | worker app evals pass; `make verify` passes on a deployed stack | code done; deploy pending a GCP project |
+| 2. Pipeline | Splitter on Eventarc, finalizer, outputs in GCS | an uploaded file produces an MP4 per rendition | planned |
+| 3. Jobs | API and Firestore state, progress counter | progress reaches 100% and matches the task count | planned |
+| 4. Public | Gateway with Firebase auth, UI, per-user limits | L4 and L6 evals pass | planned |
+| 5. Scale | Load tests, failure injection | L5 and L7 targets met | planned |
+
+## Working rules
+
+- Design first: write the stage doc and its evals before the code.
+- A component's `SPEC.md` describes only built code, and changes in the same commit as that code. Design no stage has taken yet lives in [target/](target/).
+- Infrastructure changes go through Terraform only. No console clicks.
+- Every stage produces a visual page (`docs/visuals/build.py`) and a commit per logical change.
+- Tear the stack down at the end of a session: `make teardown`.

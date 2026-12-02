@@ -37,7 +37,7 @@ AWAITING_UPLOAD ──► SPLITTING ──► TRANSCODING ──► FINALIZING �
 
 All bodies are UTF-8 JSON, with keys sorted.
 
-**`TranscodeTask`**: one segment to transcode at one rendition. The local runner (`scripts/run_local.py`) makes one per rendition and segment; the worker app receives it in a Pub/Sub push.
+**`TranscodeTask`**: one segment to transcode at one rendition. Published to `transcode-tasks` by `scripts/mvp_publish.py`, consumed by the worker.
 
 ```json
 {"job_id": "j_01", "rendition": "720p", "segment_index": 3}

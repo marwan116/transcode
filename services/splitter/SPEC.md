@@ -1,6 +1,6 @@
 # Splitter
 
-Library `splitter.split`. Cuts a source video into segments without re-encoding. Used by the local runner (`scripts/run_local.py`).
+Library `splitter.split`. Cuts a source video into segments without re-encoding. Used by the local runner (`scripts/run_local.py`) and the Stage 1 publish script (`scripts/mvp_publish.py`).
 
 ## Behaviour
 
