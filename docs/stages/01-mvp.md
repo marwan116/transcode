@@ -27,7 +27,7 @@ Splitter, finalizer, API, Firestore, gateway, UI, and per-user limits. The worke
 
 ## Resource inventory
 
-Resources are in `infra/mvp/main.tf`. Visual page: `docs/visuals/out/stage1.html`.
+Spec: [infra/mvp/SPEC.md](../../infra/mvp/SPEC.md). Resources are in `infra/mvp/main.tf`. Visual page: `docs/visuals/out/stage1.html`.
 
 ## Decisions
 
