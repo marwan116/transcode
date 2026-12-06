@@ -1,6 +1,6 @@
 # Worker service
 
-Cloud Run service `transcode-worker`. Transcodes one source segment to one rendition, then checks whether its job is complete. No database: a repeated delivery re-runs the task and overwrites the same output key.
+Cloud Run service `transcode-worker`. Transcodes one source segment to one rendition, then records the task on its job and checks whether the job is complete. A repeated delivery re-runs the task, overwrites the same output key, and is counted once.
 
 ## Trigger
 
@@ -17,9 +17,9 @@ Pub/Sub push subscription `transcode-tasks-push` → `POST /tasks`. The body is 
 2. Download the source segment. If it's missing, return `200`: a retry can't fix it.
 3. Transcode with `worker.transcode.transcode_segment` (scale and pad to the preset frame, libx264 `veryfast`, AAC).
 4. Upload the output.
-5. Fan-in check. Read `{job_id}/manifest.json`; if there is none, return `204`. Count the objects under `{job_id}/{rendition}/` for every rendition in the manifest. If the count reaches `segments × renditions` and `{job_id}/final/done.json` doesn't exist, publish `FinalizeJob` to `FINALIZE_TOPIC`. Return `204`.
+5. Fan-in. `JobStore.record_task(job_id, task_id)` counts the task once (`task_id` = `{rendition}-{index:05d}`) and returns the job. No job document: return `204`. If `tasks_done` has reached `tasks_total` and `{job_id}/final/done.json` doesn't exist, publish `FinalizeJob` to `FINALIZE_TOPIC`. Return `204`.
 
-The finalize message is sent at least once: two workers that finish together can both see the full set and both publish. The finalizer skips a job whose `done.json` exists.
+The finalize message is sent at least once: a redelivered last task publishes again until `done.json` exists. The finalizer skips a finished job.
 
 ## Retry and failure
 
@@ -28,8 +28,9 @@ The finalize message is sent at least once: two workers that finish together can
 | ffmpeg fails or runs past 480 s | Return `500`. Pub/Sub retries with backoff. After 5 attempts, the dead-letter topic receives the task. |
 | Input segment missing | Return `200`, log an error. |
 | Instance killed mid-task | No response. Pub/Sub redelivers and the task runs from scratch. |
-| Duplicate delivery | The task runs again and overwrites the same output key. |
-| `FinalizeJob` publish fails | Return `500`. The redelivered task runs again, and the fan-in check repeats. |
+| Duplicate delivery | The task runs again and overwrites the same output key. It is not counted again. |
+| `FinalizeJob` publish fails | Return `500`. The redelivered task counts nothing new, and publishes again. |
+| Firestore error | Return `500` for retry. |
 
 ## Constraints
 
@@ -43,12 +44,12 @@ The finalize message is sent at least once: two workers that finish together can
 |---|---|
 | `worker.app` | FastAPI app, `POST /tasks`, maps outcomes to status codes |
 | `worker.transcode` | ffmpeg command for one segment and one preset |
-| `adapters.store`, `adapters.pubsub` | object store and publisher, shared with the other services (see `libs/adapters/SPEC.md`) |
+| `adapters.store`, `adapters.pubsub`, `adapters.jobs` | object store, publisher and job store, shared with the other services (see `libs/adapters/SPEC.md`) |
 
-`create_app(store, publisher, finalize_topic)`. Arguments left out come from `WORK_BUCKET`, `FINALIZE_TOPIC` (full topic path) and a Pub/Sub publisher.
+`create_app(store, publisher, finalize_topic, jobs)`. Arguments left out come from `WORK_BUCKET`, `FINALIZE_TOPIC` (full topic path), `FIRESTORE_DATABASE` and a Pub/Sub publisher.
 
 ## Evals
 
 - L2 `evals/test_renditions.py`: each preset's output matches its size, codec and duration.
-- `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`. Fan-in: only the task that completes the set publishes `FinalizeJob`; `done.json` stops it; a failed publish returns `500`; a job without a manifest skips the check.
+- `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`. Fan-in: the task that reaches the total publishes `FinalizeJob`; one that leaves work publishes nothing; a redelivered task counts once; `done.json` stops a republish; a failed publish returns `500` and the retry publishes; a task for an unknown job skips fan-in.
 - `evals/test_mvp_cloud.py` (`make verify`): every rendition segment of a job matches its preset on a deployed stack.

@@ -5,10 +5,12 @@ redeliver it, and after max_delivery_attempts the message goes to the
 dead-letter topic. Bad input and missing segments get 2xx, since a retry
 cannot fix them.
 
-After each output, the worker checks whether its job is complete and, if so,
-publishes FinalizeJob (the fan-in rule is in docs/stages/02-pipeline.md).
+After each output, the worker records its task on the job, once per task ID.
+The recording that brings tasks_done to tasks_total publishes FinalizeJob (the
+fan-in rule is in docs/stages/03-jobs.md).
 
-Run with: uvicorn worker.app:create_app --factory   (needs WORK_BUCKET and FINALIZE_TOPIC).
+Run with: uvicorn worker.app:create_app --factory
+          (needs WORK_BUCKET, FINALIZE_TOPIC and FIRESTORE_DATABASE).
 """
 
 import logging
@@ -18,11 +20,11 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 
 from adapters.env import required_env
+from adapters.jobs import FirestoreJobStore, JobMissing, JobStore
 from adapters.pubsub import BadPush, Publisher, PubSubPublisher, decode_push
 from adapters.store import GcsStore, ObjectMissing, ObjectStore
-from contracts.manifest import Manifest
 from contracts.messages import FinalizeJob, TranscodeTask
-from contracts.paths import done_key, manifest_key, rendition_prefix, rendition_segment_key, segment_key
+from contracts.paths import done_key, rendition_segment_key, segment_key
 from contracts.presets import by_name
 from worker.transcode import TranscodeError, transcode_segment
 
@@ -35,11 +37,13 @@ def create_app(
     store: ObjectStore | None = None,
     publisher: Publisher | None = None,
     finalize_topic: str | None = None,
+    jobs: JobStore | None = None,
 ) -> FastAPI:
-    """Build the app. Arguments left out come from WORK_BUCKET, FINALIZE_TOPIC and Pub/Sub."""
+    """Build the app. Arguments left out come from WORK_BUCKET, FINALIZE_TOPIC, FIRESTORE_DATABASE and Pub/Sub."""
     store = store or GcsStore(required_env("WORK_BUCKET"))
     publisher = publisher or PubSubPublisher()
     finalize_topic = finalize_topic or required_env("FINALIZE_TOPIC")
+    jobs = jobs or FirestoreJobStore(required_env("FIRESTORE_DATABASE"))
     app = FastAPI()
 
     @app.post("/tasks")
@@ -50,7 +54,7 @@ def create_app(
         response = _run_task(store, task)
         if response.status_code != 204:
             return response
-        return _signal_if_complete(store, publisher, finalize_topic, task.job_id)
+        return _record_and_signal(store, jobs, publisher, finalize_topic, task)
 
     return app
 
@@ -83,24 +87,22 @@ def _run_task(store: ObjectStore, task: TranscodeTask) -> Response:
     return Response(status_code=204)
 
 
-def _signal_if_complete(store: ObjectStore, publisher: Publisher, topic: str, job_id: str) -> Response:
-    """Publish FinalizeJob when every output exists and the job isn't finalized yet.
+def _record_and_signal(store: ObjectStore, jobs: JobStore, publisher: Publisher, topic: str, task: TranscodeTask) -> Response:
+    """Count the task once, and publish FinalizeJob if the count has reached the total.
 
-    Two workers can both see the full set and both publish; the finalizer skips
-    a job whose done.json exists. A failed publish returns 500, so the task is
-    redelivered and this check runs again.
+    A redelivered last task publishes again unless done.json exists, so a
+    failed publish (500) is retried. The finalizer skips a finished job.
     """
     try:
-        manifest = Manifest.from_json(store.read_text(manifest_key(job_id)))
-    except ObjectMissing:
-        return Response(status_code=204)  # no manifest: a hand-published job with no fan-in
-    produced = sum(len(store.list(rendition_prefix(job_id, r))) for r in manifest.renditions)
-    if produced < manifest.task_count or store.exists(done_key(job_id)):
+        job = jobs.record_task(task.job_id, task.task_id)
+    except JobMissing:
+        return Response(status_code=204)  # no job document: a hand-published task with no fan-in
+    if job.tasks_total == 0 or job.tasks_done < job.tasks_total or store.exists(done_key(task.job_id)):
         return Response(status_code=204)
     try:
-        publisher.publish(topic, FinalizeJob(job_id).to_json())
+        publisher.publish(topic, FinalizeJob(task.job_id).to_json())
     except Exception as exc:  # noqa: BLE001 -- any publish failure is worth a retry
-        log.error("finalize publish failed for %s: %s", job_id, exc)
+        log.error("finalize publish failed for %s: %s", task.job_id, exc)
         return Response(status_code=500)
-    log.info("job %s complete: published FinalizeJob", job_id)
+    log.info("job %s complete: published FinalizeJob", task.job_id)
     return Response(status_code=204)

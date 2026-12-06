@@ -19,6 +19,11 @@ class TranscodeTask:
     rendition: str
     segment_index: int
 
+    @property
+    def task_id(self) -> str:
+        """Stable across redeliveries: the worker records each task once under this ID."""
+        return f"{self.rendition}-{self.segment_index:05d}"
+
     def to_json(self) -> str:
         return _encode(self)
 

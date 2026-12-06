@@ -10,6 +10,7 @@ Async video transcoding service on Google Cloud, built spec-first. An ephemeral 
 
 ```
 libs/contracts/       shared presets, message bodies, object keys
+services/api/         job API: creates jobs, signs uploads, reports progress
 services/splitter/    cut source into keyframe-aligned segments
 services/worker/      transcode one segment to one rendition
 services/finalizer/   concat segments into one MP4 per rendition

@@ -1,7 +1,8 @@
 """Job lifecycle: statuses, the transitions services may make, and progress percent.
 
-Services call check_transition before writing a new status. percent never
-returns 100, so only a DONE job can show 100.
+Services call check_transition before writing a new status, and reached to
+treat a repeated request for a status as a no-op. percent never returns 100,
+so only a DONE job can show 100.
 """
 
 from enum import StrEnum
@@ -35,6 +36,16 @@ def check_transition(src: JobStatus, dst: JobStatus) -> None:
     """Raise ValueError unless a job may move from src to dst."""
     if dst not in TRANSITIONS[src]:
         raise ValueError(f"illegal job transition: {src} -> {dst}")
+
+
+_ORDER = [JobStatus.AWAITING_UPLOAD, JobStatus.SPLITTING, JobStatus.TRANSCODING, JobStatus.FINALIZING, JobStatus.DONE]
+
+
+def reached(current: JobStatus, target: JobStatus) -> bool:
+    """True if a job at current is at target or past it on the forward path. FAILED reaches only itself."""
+    if JobStatus.FAILED in (current, target):
+        return current == target
+    return _ORDER.index(current) >= _ORDER.index(target)
 
 
 def percent(tasks_done: int, tasks_total: int) -> int:
