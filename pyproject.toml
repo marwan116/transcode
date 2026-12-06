@@ -25,6 +25,7 @@ gcp = [
 [tool.pytest.ini_options]
 testpaths = ["evals"]
 pythonpath = [
+    ".",
     "libs/contracts/src",
     "services/splitter/src",
     "services/worker/src",
