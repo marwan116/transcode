@@ -1,9 +1,19 @@
-"""L1: contract checks for presets, object keys and message bodies."""
+"""L1: contract checks for presets, object keys, message bodies and the job manifest."""
 
 import pytest
 
+from contracts.manifest import Manifest
 from contracts.messages import FinalizeJob, TranscodeTask
-from contracts.paths import final_key, rendition_segment_key, segment_key
+from contracts.paths import (
+    done_key,
+    final_key,
+    job_from_source_key,
+    manifest_key,
+    rendition_segment_key,
+    segment_key,
+    source_key,
+    tasks_published_key,
+)
 from contracts.presets import RENDITIONS, by_name
 
 
@@ -44,3 +54,33 @@ def test_message_json_has_sorted_keys():
     assert TranscodeTask("j1", "720p", 7).to_json() == (
         '{"job_id": "j1", "rendition": "720p", "segment_index": 7}'
     )
+
+
+def test_job_marker_keys():
+    """Stage 2 job markers sit beside the segments, and done.json sits with the final outputs."""
+    assert source_key("j1") == "j1/source.mp4"
+    assert manifest_key("j1") == "j1/manifest.json"
+    assert tasks_published_key("j1") == "j1/tasks.published"
+    assert done_key("j1") == "j1/final/done.json"
+
+
+@pytest.mark.parametrize(
+    "name, job",
+    [
+        ("j1/source.mp4", "j1"),
+        ("j1/notes.txt", None),       # another file in the job's folder
+        ("source.mp4", None),         # no job folder
+        ("a/j1/source.mp4", None),    # nested too deep
+        ("/source.mp4", None),        # empty job ID
+    ],
+)
+def test_job_from_source_key(name, job):
+    """Only {job}/source.mp4 names a job; the splitter ignores every other object."""
+    assert job_from_source_key(name) == job
+
+
+def test_manifest_round_trips_through_json():
+    """A Manifest decodes to the same value after encode and decode."""
+    manifest = Manifest(segments=3, renditions=("1080p", "720p", "480p"))
+
+    assert Manifest.from_json(manifest.to_json()) == manifest

@@ -27,6 +27,7 @@ testpaths = ["evals"]
 pythonpath = [
     ".",
     "libs/contracts/src",
+    "libs/adapters/src",
     "services/splitter/src",
     "services/worker/src",
     "services/finalizer/src",
@@ -34,5 +35,5 @@ pythonpath = [
 ]
 markers = [
     "slow: runs ffmpeg on the full-length fixture",
-    "cloud: needs a deployed GCP stack; set TRANSCODE_WORK_BUCKET and TRANSCODE_JOB_ID",
+    "cloud: needs a deployed GCP stack; run through make verify JOB=…",
 ]

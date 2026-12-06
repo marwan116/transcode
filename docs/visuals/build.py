@@ -784,7 +784,7 @@ PIPE_RUNBOOK = [
     ("make infra-apply", "Placeholder image"),
     ("make deploy", "One image, three services"),
     ("make upload", "Fixture → raw; job ID"),
-    ("make verify-pipeline", "Check each MP4"),
+    ("make verify", "Check each MP4"),
     ("make teardown", "When done"),
 ]
 

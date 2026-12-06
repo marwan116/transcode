@@ -32,7 +32,7 @@ Pub/Sub transcode-tasks ──push──►            Pub/Sub transcode-tasks �
 - Raw bucket, `finalize-jobs` topic and its dead-letter topic, Eventarc trigger, IAM.
 - One image for all three services.
 - Terraform moves from `infra/mvp/` to `infra/`, one file per component.
-- `make upload` and `make verify-pipeline`.
+- `make upload`, and `make verify` covering the new cloud eval.
 
 ## Out of scope
 
@@ -82,6 +82,20 @@ The finalize message is sent **at least once, not exactly once**. Two workers th
 
 Two concurrent runs write the same keys with the same content, so the result is unchanged.
 
+## Code interfaces
+
+The evals call these. Each service takes its store and publisher as arguments, so tests pass local fakes. Cloud Run builds the real ones from env vars.
+
+| Module | Interface |
+|---|---|
+| `adapters.store` (new lib `libs/adapters`, moved from `worker.storage`) | `ObjectStore`: `download`, `upload`, `exists`, `list(prefix)`, `read_text`, `write_text`. A missing key raises `ObjectMissing`. `LocalStore(root)` for tests, `GcsStore(bucket)` in Cloud Run. |
+| `adapters.pubsub` | `Publisher.publish(topic, data)` raises if the publish fails. `MemoryPublisher` records `messages: list[(topic, data)]`. `PubSubPublisher` in Cloud Run. |
+| `contracts.paths` | adds `source_key(job)` = `{job}/source.mp4`, `job_from_source_key(name)` (job ID or `None`), `manifest_key`, `tasks_published_key`, `done_key` = `{job}/final/done.json` |
+| `contracts.manifest` | `Manifest(segments: int, renditions: tuple[str, ...])` with `to_json` / `from_json` |
+| `splitter.app` | `create_app(raw, work, publisher, tasks_topic)`. Env: `RAW_BUCKET`, `WORK_BUCKET`, `TASKS_TOPIC`. |
+| `worker.app` | `create_app(store, publisher, finalize_topic)`. Env: `WORK_BUCKET`, `FINALIZE_TOPIC`. A job with no manifest skips the fan-in check. |
+| `finalizer.app` | `create_app(store)`. Env: `WORK_BUCKET`. `done.json` is `{"outputs": {rendition: key}}`. |
+
 ## Decisions
 
 1. **At-least-once finalize, with an idempotent finalizer.** A create-only claim (`if_generation_match=0`) would send the message exactly once. But a worker killed between claiming and publishing would leave the job unfinished forever: the redelivered task would find the claim and skip. Duplicates cost one extra concat, and a lost message costs the whole job, so this stage accepts duplicates.
@@ -116,15 +130,18 @@ Written first, failing, before the code.
 
 | Eval | File | Runs |
 |---|---|---|
-| Splitter: a source upload writes segments and the manifest, publishes `segments × renditions` tasks, then writes `tasks.published` | `evals/test_splitter_app.py` | locally |
+| Contracts: source-key parsing, marker keys, manifest round-trip | `evals/test_contracts.py` | locally |
+| Splitter: a source upload writes segments and the manifest, publishes `segments × renditions` tasks after the manifest, then writes `tasks.published` | `evals/test_splitter_app.py` | locally |
 | Splitter: other object names, a repeated event, and a non-video file publish nothing | `evals/test_splitter_app.py` | locally |
 | Worker: only the task that completes the set publishes `FinalizeJob`; nothing is published once `done.json` exists | `evals/test_worker_app.py` | locally |
 | Worker: a failed finalize publish returns `500` | `evals/test_worker_app.py` | locally |
 | Finalizer: one MP4 per rendition at source length and preset size, then `done.json` | `evals/test_finalizer_app.py` | locally |
-| Finalizer: a missing segment returns `500`; a repeated job does no work | `evals/test_finalizer_app.py` | locally |
-| Cloud: an uploaded file yields one MP4 per rendition at source length and preset size | `evals/test_pipeline_cloud.py` | `make verify-pipeline` |
+| Finalizer: a bad body is acked; a missing segment returns `500`; a repeated job does no work | `evals/test_finalizer_app.py` | locally |
+| Cloud: an uploaded file yields one MP4 per rendition at source length and preset size | `evals/test_pipeline_cloud.py` | `make verify` |
 
-The gate is met when the local evals pass and `make verify-pipeline` passes on a deployed stack.
+`make verify JOB=…` runs every cloud eval. The Stage 1 eval still holds for a Stage 2 job, since the worker writes the same segments.
+
+The gate is met when the local evals pass and `make verify` passes on a deployed stack.
 
 ## Runbook
 
@@ -137,7 +154,7 @@ make infra-init infra-plan     # 2. read the plan
 make infra-apply               # 3. placeholder image
 make deploy                    # 4. build the app image, point all three services at it
 make upload                    # 5. uploads the fixture to raw/{job}/source.mp4; prints the job ID
-make verify-pipeline JOB=…     # 6. waits for done.json, then checks each MP4
+make verify JOB=…              # 6. waits for done.json, then checks each MP4
 make teardown                  # 7. when done
 ```
 

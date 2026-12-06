@@ -35,8 +35,7 @@ def _wait_for_outputs(bucket, expected: int) -> None:
     deadline = time.monotonic() + TIMEOUT_S
     while True:
         produced = sum(
-            1 for blob in bucket.list_blobs(prefix=f"{JOB}/")
-            if "/segments/" not in blob.name and "/final/" not in blob.name
+            len(list(bucket.list_blobs(prefix=f"{JOB}/{rendition.name}/"))) for rendition in RENDITIONS
         )
         if produced >= expected:
             return
