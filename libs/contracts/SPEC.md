@@ -1,6 +1,6 @@
 # Contracts
 
-Shared by every service. Four parts: rendition presets, job statuses and progress, Pub/Sub message bodies, and object-storage keys. Changing any of these is a breaking change, so update this spec first.
+Shared by every service. Five parts: rendition presets, job statuses and progress, Pub/Sub message bodies, the job manifest, and object-storage keys. Changing any of these is a breaking change, so update this spec first.
 
 ## Rendition presets
 
@@ -37,29 +37,41 @@ AWAITING_UPLOAD ──► SPLITTING ──► TRANSCODING ──► FINALIZING �
 
 All bodies are UTF-8 JSON, with keys sorted.
 
-**`TranscodeTask`**: one segment to transcode at one rendition. Published to `transcode-tasks` by `scripts/mvp_publish.py`, consumed by the worker.
+**`TranscodeTask`**: one segment to transcode at one rendition. Published by the splitter app (and by `scripts/mvp_publish.py`), consumed by the worker.
 
 ```json
 {"job_id": "j_01", "rendition": "720p", "segment_index": 3}
 ```
 
-**`FinalizeJob`**: a job whose segments are all transcoded. Defined and round-trip tested; no service sends or receives it.
+**`FinalizeJob`**: a job whose segments are all transcoded. Published by the worker that sees the full set, consumed by the finalizer app. It can arrive more than once.
 
 ```json
 {"job_id": "j_01"}
 ```
 
+## Job manifest
+
+`Manifest(segments, renditions)`, written by the splitter to `{job}/manifest.json` before any task is published. The worker's fan-in check and the finalizer read it. `task_count` is `segments × len(renditions)`.
+
+```json
+{"renditions": ["1080p", "720p", "480p"], "segments": 3}
+```
+
 ## Object keys
 
-Relative to the work bucket (`WORK_BUCKET`) or the local runner's work directory.
+Relative to a bucket (`RAW_BUCKET` for the source, `WORK_BUCKET` for the rest) or the local runner's work directory.
 
 ```
-{job}/segments/{index:05d}.ts       source segment (splitter output)
-{job}/{rendition}/{index:05d}.ts    transcoded segment (worker output)
-{job}/final/{rendition}.mp4         joined output (local runner only)
+{job}/source.mp4                    upload (raw bucket); the only name that starts a job
+{job}/segments/{index:05d}.ts       source segment (splitter)
+{job}/manifest.json                 job manifest (splitter, before publishing)
+{job}/tasks.published               empty marker: every task was published (splitter, last)
+{job}/{rendition}/{index:05d}.ts    transcoded segment (worker)
+{job}/final/{rendition}.mp4         joined output (finalizer, local runner)
+{job}/final/done.json               {"outputs": {rendition: key}} (finalizer, last)
 ```
 
-Indices are zero-padded to five digits, so lexical order matches numeric order.
+Indices are zero-padded to five digits, so lexical order matches numeric order. `job_from_source_key(name)` returns the job ID for `{job}/source.mp4` and `None` for any other name.
 
 The work bucket deletes objects after 7 days.
 
@@ -70,4 +82,5 @@ The work bucket deletes objects after 7 days.
 | `contracts.presets` | rendition ladder |
 | `contracts.status` | job statuses, allowed transitions, percent |
 | `contracts.messages` | message dataclasses and JSON encoding |
+| `contracts.manifest` | job manifest and its JSON encoding |
 | `contracts.paths` | object key functions |
