@@ -108,3 +108,4 @@ Idle: near zero. Cloud Run scales to zero, and the bucket keeps a few MB for 7 d
 3. **Local state, gitignored.** Fine for a throwaway project. Remote state comes with the first shared environment.
 4. **Placeholder image on the first apply.** Avoids a chicken-and-egg with the registry.
 5. **Force-destroy bucket.** Teardown must not stall on test outputs.
+6. **Image tag is the git short SHA of `HEAD`.** `Makefile` sets `TAG` from `git rev-parse --short HEAD`. `make image` builds the working tree, so commit before `make deploy`. Otherwise the tag names a commit that doesn't match the image.
