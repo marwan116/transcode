@@ -5,7 +5,7 @@ PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
 REGION  ?= us-central1
 TAG     ?= $(shell git rev-parse --short HEAD)
 TF      := terraform -chdir=infra/mvp
-IMAGE   := $(REGION)-docker.pkgs.dev/$(PROJECT)/transcode/worker:$(TAG)
+IMAGE   := $(REGION)-docker.pkg.dev/$(PROJECT)/transcode/worker:$(TAG)
 TF_VARS := -var project_id=$(PROJECT) -var region=$(REGION)
 
 .PHONY: test test-cloud infra-init infra-plan infra-apply image deploy publish verify teardown

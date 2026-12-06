@@ -11,7 +11,7 @@ variable "region" {
 
 variable "worker_image" {
   description = <<-EOT
-    Full image path for the worker, e.g. us-central1-docker.pkgs.dev/PROJECT/transcode/worker:TAG.
+    Full image path for the worker, e.g. us-central1-docker.pkg.dev/PROJECT/transcode/worker:TAG.
     Leave empty on the first apply, before the image exists. A placeholder image is used
     instead, and the second apply (after `make image`) points the service at the real one.
   EOT

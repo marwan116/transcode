@@ -1,6 +1,6 @@
 # Builds the worker image in Cloud Build, so no local Docker daemon is needed.
 # Usage (from the repo root):
-#   gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE=REGION-docker.pkgs.dev/PROJECT/transcode/worker:TAG .
+#   gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/transcode/worker:TAG .
 substitutions:
   _IMAGE: ""
 steps:

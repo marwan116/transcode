@@ -15,7 +15,7 @@ output "work_bucket" {
 
 output "image_repository" {
   description = "Artifact Registry path. Prefix for the worker image tag."
-  value       = "${var.region}-docker.pkgs.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
+  value       = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
 }
 
 output "dead_letter_topic" {
