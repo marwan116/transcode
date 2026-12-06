@@ -47,7 +47,7 @@ Built on Cloud Run and Pub/Sub. Scales to zero, so an idle project costs close t
 |---|---|---|---|
 | UI | Firebase Hosting | yes | [ui.md](ui.md) |
 | Gateway | API Gateway | yes, auth required | [gateway.md](gateway.md) |
-| API | Cloud Run `transcode-api` | no, gateway only | [api.md](api.md) |
+| API | Cloud Run `transcode-api` | no, gateway only | [03-jobs.md](../03-jobs.md) |
 | Splitter | Cloud Run `transcode-splitter` | no, Eventarc only | [services/splitter/SPEC.md](../../../services/splitter/SPEC.md) |
 | Worker | Cloud Run `transcode-worker` | no, Pub/Sub only | [services/worker/SPEC.md](../../../services/worker/SPEC.md) |
 | Finalizer | Cloud Run `transcode-finalizer` | no, Pub/Sub only | [services/finalizer/SPEC.md](../../../services/finalizer/SPEC.md) |
