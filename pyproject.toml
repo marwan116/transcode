@@ -31,6 +31,7 @@ pythonpath = [
     "services/splitter/src",
     "services/worker/src",
     "services/finalizer/src",
+    "services/api/src",
     "scripts",
 ]
 markers = [

@@ -1,14 +1,15 @@
-"""Worker service: Pub/Sub pushes produce the right output, the right ack or retry, and one fan-in signal."""
+"""Worker service: Pub/Sub pushes produce the right output, the right ack or retry, and a counted fan-in."""
 
 import pytest
 from fastapi.testclient import TestClient
 
+from adapters.jobs import MemoryJobStore
 from adapters.pubsub import MemoryPublisher
 from adapters.store import LocalStore
-from contracts.manifest import Manifest
 from contracts.messages import FinalizeJob, TranscodeTask
-from contracts.paths import done_key, manifest_key, rendition_segment_key, segment_key
+from contracts.paths import done_key, rendition_segment_key, segment_key
 from contracts.presets import RENDITIONS, by_name
+from contracts.status import JobStatus
 from evals.probe import probe
 from evals.push import message_envelope, push_envelope
 from splitter.split import split_source
@@ -17,7 +18,7 @@ from worker.app import create_app
 JOB = "j1"
 SEGMENT = 0
 FINALIZE_TOPIC = "finalize-jobs"
-LAST_RENDITION = "480p"  # the task each fan-in test runs; the other outputs are put in place first
+LAST_RENDITION = "480p"  # the task each fan-in test runs; the other tasks are recorded first
 OTHER_RENDITIONS = [r.name for r in RENDITIONS if r.name != LAST_RENDITION]
 
 
@@ -35,13 +36,25 @@ def store(tmp_path, source_video):
 
 
 @pytest.fixture
+def jobs():
+    """
+    The job store with j1 transcoding a one-segment source: 1 segment × 3 renditions = 3 tasks.
+    """
+    store = MemoryJobStore()
+    store.create(JOB)
+    store.advance(JOB, JobStatus.SPLITTING)
+    store.advance(JOB, JobStatus.TRANSCODING, tasks_total=len(RENDITIONS))
+    return store
+
+
+@pytest.fixture
 def publisher():
     return MemoryPublisher()
 
 
 @pytest.fixture
-def client(store, publisher):
-    return TestClient(create_app(store, publisher, FINALIZE_TOPIC))
+def client(store, publisher, jobs):
+    return TestClient(create_app(store, publisher, FINALIZE_TOPIC, jobs))
 
 
 class FailingPublisher(MemoryPublisher):
@@ -51,18 +64,10 @@ class FailingPublisher(MemoryPublisher):
         raise ConnectionError("pubsub unavailable")
 
 
-def one_segment_job(store: LocalStore, outputs_in_place: list[str]) -> None:
-    """
-    Write a one-segment manifest and stand-in outputs for the given renditions.
-
-        j1/manifest.json      {"segments": 1, "renditions": all three}
-        j1/<rendition>/00000.ts  for each rendition in outputs_in_place
-
-    The worker only counts outputs, so the stand-ins need not be real video.
-    """
-    store.write_text(manifest_key(JOB), Manifest(1, tuple(r.name for r in RENDITIONS)).to_json())
-    for rendition in outputs_in_place:
-        store.write_text(rendition_segment_key(JOB, rendition, SEGMENT), "stand-in")
+def record_tasks(jobs: MemoryJobStore, renditions: list[str]) -> None:
+    """Record segment 0 of each rendition as done, as other workers would have."""
+    for rendition in renditions:
+        jobs.record_task(JOB, TranscodeTask(JOB, rendition, SEGMENT).task_id)
 
 
 def finalize_messages(publisher: MemoryPublisher) -> list[FinalizeJob]:
@@ -114,30 +119,43 @@ def test_ffmpeg_failure_returns_500_for_retry(client, store):
     assert response.status_code == 500
 
 
-def test_task_that_completes_the_set_publishes_finalize(client, store, publisher):
-    """With every other output in place, the last task's worker publishes one FinalizeJob for the job."""
-    one_segment_job(store, outputs_in_place=OTHER_RENDITIONS)
+def test_task_that_reaches_the_total_publishes_finalize(client, jobs, publisher):
+    """With every other task recorded, the last task's worker counts it and publishes one FinalizeJob."""
+    record_tasks(jobs, OTHER_RENDITIONS)
 
     response = client.post("/tasks", json=task_envelope(LAST_RENDITION))
 
     assert response.status_code == 204
+    assert jobs.get(JOB).tasks_done == len(RENDITIONS)
     assert finalize_messages(publisher) == [FinalizeJob(JOB)]
 
 
-def test_task_that_leaves_work_publishes_nothing(client, store, publisher):
-    """With another rendition still missing, the worker writes its output and publishes nothing."""
-    one_segment_job(store, outputs_in_place=OTHER_RENDITIONS[:1])
+def test_task_that_leaves_work_publishes_nothing(client, store, jobs, publisher):
+    """With another task still open, the worker writes its output, counts it, and publishes nothing."""
+    record_tasks(jobs, OTHER_RENDITIONS[:1])
 
     response = client.post("/tasks", json=task_envelope(LAST_RENDITION))
 
     assert response.status_code == 204
     assert store.exists(rendition_segment_key(JOB, LAST_RENDITION, SEGMENT))
+    assert jobs.get(JOB).tasks_done == 2
     assert publisher.messages == []
 
 
-def test_finished_job_is_not_finalized_again(client, store, publisher):
+def test_redelivered_task_counts_once(client, jobs, publisher):
+    """A task delivered twice adds one to the count, so it can't stand in for a task that hasn't run."""
+    record_tasks(jobs, OTHER_RENDITIONS[:1])
+
+    client.post("/tasks", json=task_envelope(LAST_RENDITION))
+    client.post("/tasks", json=task_envelope(LAST_RENDITION))
+
+    assert jobs.get(JOB).tasks_done == 2
+    assert publisher.messages == []
+
+
+def test_finished_job_is_not_finalized_again(client, store, jobs, publisher):
     """A redelivered last task after done.json exists publishes nothing: the job is already joined."""
-    one_segment_job(store, outputs_in_place=OTHER_RENDITIONS)
+    record_tasks(jobs, OTHER_RENDITIONS)
     store.write_text(done_key(JOB), "{}")
 
     response = client.post("/tasks", json=task_envelope(LAST_RENDITION))
@@ -146,18 +164,26 @@ def test_finished_job_is_not_finalized_again(client, store, publisher):
     assert publisher.messages == []
 
 
-def test_failed_finalize_publish_returns_500(store):
-    """If FinalizeJob can't be published, the worker returns 500 so Pub/Sub redelivers and the check runs again."""
-    one_segment_job(store, outputs_in_place=OTHER_RENDITIONS)
-    client = TestClient(create_app(store, FailingPublisher(), FINALIZE_TOPIC))
+def test_failed_finalize_publish_is_retried(store, jobs):
+    """A failed publish returns 500; the redelivered task counts nothing new but publishes this time."""
+    record_tasks(jobs, OTHER_RENDITIONS)
+    failing = TestClient(create_app(store, FailingPublisher(), FINALIZE_TOPIC, jobs))
+    publisher = MemoryPublisher()
+    working = TestClient(create_app(store, publisher, FINALIZE_TOPIC, jobs))
 
-    response = client.post("/tasks", json=task_envelope(LAST_RENDITION))
+    first = failing.post("/tasks", json=task_envelope(LAST_RENDITION))
+    retry = working.post("/tasks", json=task_envelope(LAST_RENDITION))
 
-    assert response.status_code == 500
+    assert first.status_code == 500
+    assert retry.status_code == 204
+    assert jobs.get(JOB).tasks_done == len(RENDITIONS)
+    assert finalize_messages(publisher) == [FinalizeJob(JOB)]
 
 
-def test_job_without_manifest_skips_fan_in(client, store, publisher):
-    """A task for a job with no manifest (published by hand, as in Stage 1) succeeds and publishes nothing."""
+def test_task_for_an_unknown_job_skips_fan_in(store, publisher):
+    """A task for a job with no job document (published by hand, as in Stage 1) succeeds and publishes nothing."""
+    client = TestClient(create_app(store, publisher, FINALIZE_TOPIC, MemoryJobStore()))
+
     response = client.post("/tasks", json=task_envelope(LAST_RENDITION))
 
     assert response.status_code == 204

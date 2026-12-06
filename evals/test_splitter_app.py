@@ -1,14 +1,16 @@
-"""Stage 2 splitter service: an upload event becomes segments, a manifest and one task per (rendition, segment)."""
+"""Splitter service: an upload for a known job becomes segments, a manifest, a status and one task per (rendition, segment)."""
 
 import pytest
 from fastapi.testclient import TestClient
 
+from adapters.jobs import MemoryJobStore
 from adapters.pubsub import MemoryPublisher
 from adapters.store import LocalStore
 from contracts.manifest import Manifest
 from contracts.messages import TranscodeTask
 from contracts.paths import manifest_key, segment_key, source_key, tasks_published_key
 from contracts.presets import RENDITIONS
+from contracts.status import JobStatus
 from splitter.app import create_app
 
 JOB = "j1"
@@ -31,12 +33,14 @@ EVENT_HEADERS = {
 
 
 class OrderCheckingPublisher(MemoryPublisher):
-    """Records messages, and what the work bucket held when the first one went out."""
+    """Records messages, and what the work bucket and the job held when the first one went out."""
 
-    def __init__(self, work: LocalStore):
+    def __init__(self, work: LocalStore, jobs: MemoryJobStore):
         super().__init__()
         self.work = work
+        self.jobs = jobs
         self.state_at_first_publish: tuple[bool, bool] | None = None
+        self.job_at_first_publish = None
 
     def publish(self, topic: str, data: str) -> None:
         if self.state_at_first_publish is None:
@@ -44,6 +48,7 @@ class OrderCheckingPublisher(MemoryPublisher):
                 self.work.exists(manifest_key(JOB)),
                 self.work.exists(tasks_published_key(JOB)),
             )
+            self.job_at_first_publish = self.jobs.get(JOB)
         super().publish(topic, data)
 
 
@@ -67,13 +72,21 @@ def work(tmp_path):
 
 
 @pytest.fixture
-def publisher(work):
-    return OrderCheckingPublisher(work)
+def jobs():
+    """The job store with j1 created by the API, so its upload is expected."""
+    store = MemoryJobStore()
+    store.create(JOB)
+    return store
 
 
 @pytest.fixture
-def client(raw, work, publisher):
-    return TestClient(create_app(raw, work, publisher, TASKS_TOPIC))
+def publisher(work, jobs):
+    return OrderCheckingPublisher(work, jobs)
+
+
+@pytest.fixture
+def client(raw, work, publisher, jobs):
+    return TestClient(create_app(raw, work, publisher, TASKS_TOPIC, jobs))
 
 
 def published_tasks(publisher: MemoryPublisher) -> list[TranscodeTask]:
@@ -126,17 +139,53 @@ def test_other_objects_are_ignored(client, work, publisher, name):
     assert work.list("") == []
 
 
-def test_non_video_upload_is_acked_without_tasks(client, raw, work, publisher, tmp_path):
-    """A file ffmpeg can't split returns 200, since a retry can't fix it, and publishes nothing."""
+def test_non_video_upload_fails_the_job(client, raw, work, jobs, publisher, tmp_path):
+    """A file ffmpeg can't split returns 200, since a retry can't fix it, publishes nothing and fails the job."""
     junk = tmp_path / "junk.mp4"
     junk.write_bytes(b"\x00" * 4096)
     raw.upload(junk, source_key("j2"))
+    jobs.create("j2")
 
     response = client.post("/upload", json=upload_event(source_key("j2")), headers=EVENT_HEADERS)
 
     assert response.status_code == 200
     assert publisher.messages == []
     assert not work.exists(tasks_published_key("j2"))
+    job = jobs.get("j2")
+    assert job.status == JobStatus.FAILED
+    assert job.error.code == "not_video"
+
+
+def test_missing_source_fails_the_job(client, jobs, publisher):
+    """An event for a job whose source is gone returns 200 and fails the job as source_missing."""
+    jobs.create("j3")
+
+    response = client.post("/upload", json=upload_event(source_key("j3")), headers=EVENT_HEADERS)
+
+    assert response.status_code == 200
+    assert publisher.messages == []
+    assert jobs.get("j3").error.code == "source_missing"
+
+
+def test_upload_for_an_unknown_job_is_ignored(client, raw, source_video, work, publisher):
+    """An upload the API didn't create a job for is acked and never split."""
+    raw.upload(source_video, source_key("j-stranger"))
+
+    response = client.post("/upload", json=upload_event(source_key("j-stranger")), headers=EVENT_HEADERS)
+
+    assert response.status_code == 200
+    assert publisher.messages == []
+    assert work.list("") == []
+
+
+def test_job_is_transcoding_with_its_total_before_the_first_task(client, jobs, publisher):
+    """Workers count against tasks_total, so it is set before any task can finish."""
+    client.post("/upload", json=upload_event(source_key(JOB)), headers=EVENT_HEADERS)
+
+    job = publisher.job_at_first_publish
+    assert job.status == JobStatus.TRANSCODING
+    assert job.tasks_total == SEGMENTS * len(RENDITIONS)
+    assert jobs.get(JOB).status == JobStatus.TRANSCODING
 
 
 def test_malformed_event_is_acked(client, publisher):

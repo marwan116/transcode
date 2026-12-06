@@ -2,6 +2,7 @@
 
 import pytest
 
+from contracts.job import new_job_id
 from contracts.manifest import Manifest
 from contracts.messages import FinalizeJob, TranscodeTask
 from contracts.paths import (
@@ -84,3 +85,18 @@ def test_manifest_round_trips_through_json():
     manifest = Manifest(segments=3, renditions=("1080p", "720p", "480p"))
 
     assert Manifest.from_json(manifest.to_json()) == manifest
+
+
+def test_task_id_names_rendition_and_segment():
+    """A task's ID is stable across redeliveries, so the worker can record it once."""
+    assert TranscodeTask("j1", "720p", 7).task_id == "720p-00007"
+
+
+def test_new_job_ids_are_unique_source_keys():
+    """Each new job ID is distinct and round-trips through its source key."""
+    ids = {new_job_id() for _ in range(100)}
+
+    assert len(ids) == 100
+    for job_id in ids:
+        assert job_id.startswith("j-")
+        assert job_from_source_key(source_key(job_id)) == job_id

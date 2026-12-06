@@ -1,4 +1,4 @@
-"""Stage 2 finalizer service: a FinalizeJob joins each rendition into one MP4, once."""
+"""Finalizer service: a FinalizeJob joins each rendition into one MP4, once, and marks the job DONE."""
 
 import json
 from pathlib import Path
@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from adapters.jobs import MemoryJobStore
 from adapters.store import LocalStore
 from contracts.manifest import Manifest
 from contracts.messages import FinalizeJob
 from contracts.paths import done_key, final_key, manifest_key, rendition_segment_key
 from contracts.presets import by_name
+from contracts.status import JobStatus
 from evals.probe import probe
 from evals.push import message_envelope, push_envelope
 from finalizer.app import create_app
@@ -50,8 +52,20 @@ def store(tmp_path, transcoded):
 
 
 @pytest.fixture
-def client(store):
-    return TestClient(create_app(store))
+def jobs(transcoded):
+    """The job store with j1 transcoding, every task counted."""
+    store = MemoryJobStore()
+    store.create(JOB)
+    store.advance(JOB, JobStatus.SPLITTING)
+    store.advance(JOB, JobStatus.TRANSCODING, tasks_total=len(transcoded))
+    for index in range(len(transcoded)):
+        store.record_task(JOB, f"{RENDITION}-{index:05d}")
+    return store
+
+
+@pytest.fixture
+def client(store, jobs):
+    return TestClient(create_app(store, jobs))
 
 
 def finalize_envelope() -> dict:
@@ -97,6 +111,39 @@ def test_missing_segment_returns_500(client, store):
 def test_malformed_body_is_acked(client, store):
     """Bytes that are not a FinalizeJob return 200 so Pub/Sub does not retry them."""
     response = client.post("/finalize", json=push_envelope(b"not json"))
+
+    assert response.status_code == 200
+    assert not store.exists(done_key(JOB))
+
+
+def test_finished_job_is_done_with_its_outputs(client, jobs):
+    """After the join, the job is DONE and lists the same outputs as done.json."""
+    client.post("/finalize", json=finalize_envelope())
+
+    job = jobs.get(JOB)
+    assert job.status == JobStatus.DONE
+    assert job.outputs == {RENDITION: final_key(JOB, RENDITION)}
+
+
+def test_repeat_after_a_crash_still_marks_done(client, store, jobs):
+    """done.json written but the status write lost: a redelivered FinalizeJob finishes the job without joining again."""
+    jobs.advance(JOB, JobStatus.FINALIZING)
+    store.write_text(done_key(JOB), json.dumps({"outputs": {RENDITION: final_key(JOB, RENDITION)}}))
+
+    response = client.post("/finalize", json=finalize_envelope())
+
+    assert response.status_code == 200
+    assert not store.exists(final_key(JOB, RENDITION))
+    job = jobs.get(JOB)
+    assert job.status == JobStatus.DONE
+    assert job.outputs == {RENDITION: final_key(JOB, RENDITION)}
+
+
+def test_unknown_job_does_no_work(store):
+    """A FinalizeJob for a job with no job document is acked and joins nothing."""
+    client = TestClient(create_app(store, MemoryJobStore()))
+
+    response = client.post("/finalize", json=finalize_envelope())
 
     assert response.status_code == 200
     assert not store.exists(done_key(JOB))

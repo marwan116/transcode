@@ -2,7 +2,7 @@
 
 import pytest
 
-from contracts.status import TERMINAL, JobStatus, check_transition, percent
+from contracts.status import TERMINAL, JobStatus, check_transition, percent, reached
 
 
 def test_forward_transitions_are_allowed():
@@ -51,3 +51,17 @@ def test_percent_never_reaches_100_before_done():
 def test_percent_rounds_down_mid_job():
     """Mid-job percent is the floor of done over total, so 12 of 60 shows 20."""
     assert percent(12, 60) == 20
+
+
+def test_reached_includes_the_status_itself_and_earlier_ones():
+    """A TRANSCODING job has reached SPLITTING and TRANSCODING, but not FINALIZING."""
+    assert reached(JobStatus.TRANSCODING, JobStatus.SPLITTING)
+    assert reached(JobStatus.TRANSCODING, JobStatus.TRANSCODING)
+    assert not reached(JobStatus.TRANSCODING, JobStatus.FINALIZING)
+
+
+def test_failed_reaches_only_itself():
+    """FAILED is off the forward path: it hasn't reached DONE, and no running job has reached FAILED."""
+    assert reached(JobStatus.FAILED, JobStatus.FAILED)
+    assert not reached(JobStatus.FAILED, JobStatus.DONE)
+    assert not reached(JobStatus.DONE, JobStatus.FAILED)
