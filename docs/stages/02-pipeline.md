@@ -1,6 +1,6 @@
 # Stage 2: Pipeline (upload in, one MP4 per rendition out)
 
-Status: design. This doc is the spec for Stage 2 until it's built. Each component's `SPEC.md` is updated in the same commit as the code that makes it true.
+Status: services built and local evals passing; infrastructure next. This doc is the spec for Stage 2 until it's deployed. Each component's `SPEC.md` is updated in the same commit as the code that makes it true.
 
 ## Goal
 
