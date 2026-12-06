@@ -970,6 +970,196 @@ def identities_section() -> str:
     )
 
 
+# Life of one FinalizeJob message: an SVG plus a stepper. Node boxes are (x, y, title, subtitle).
+LIFE_W, LIFE_H = 170, 60
+LIFE_NODES = {
+    "worker": (20, 40, "transcode-worker", "Cloud Run · publishes"),
+    "topic":  (250, 40, "finalize-jobs", "topic"),
+    "sub":    (480, 40, "finalize-jobs-push", "subscription"),
+    "agent":  (480, 200, "Pub/Sub agent", "Google-managed"),
+    "fin":    (810, 200, "transcode-finalizer", "Cloud Run · /finalize"),
+    "dlq":    (480, 340, "finalize-jobs-dlq", "topic · no subscription"),
+}
+# Edge id: (x1, y1, x2, y2, label, label x, label y, anchor)
+LIFE_EDGES = {
+    "pub":    (190, 70, 250, 70, "publish", 220, 60, "middle"),
+    "copy":   (420, 70, 480, 70, "copy", 450, 60, "middle"),
+    "take":   (545, 100, 545, 200, "deliver", 537, 155, "end"),
+    "remove": (605, 200, 605, 100, "remove", 613, 155, "start"),
+    "push":   (650, 220, 810, 220, "POST /finalize", 730, 212, "middle"),
+    "resp":   (810, 245, 650, 245, "reply", 730, 263, "middle"),
+    "dlq":    (565, 260, 565, 340, "forward", 573, 305, "start"),
+}
+
+LIFE_JS = r"""
+(() => {
+  const G = {
+    pub:  {tf: 'worker_publishes_finalize', who: 'transcode-worker', role: 'pubsub.publisher', on: 'topic finalize-jobs', toggle: true},
+    tok:  {tf: 'pubsub_mints_push_token', who: 'Pub/Sub agent', role: 'iam.serviceAccountTokenCreator', on: 'service account transcode-push', toggle: false},
+    inv:  {tf: 'push_invokes_finalizer', who: 'transcode-push', role: 'run.invoker', on: 'service transcode-finalizer', toggle: true},
+    dsub: {tf: 'finalize_dead_letter_subscriber', who: 'Pub/Sub agent', role: 'pubsub.subscriber', on: 'subscription finalize-jobs-push', toggle: true},
+    dpub: {tf: 'finalize_dead_letter_publisher', who: 'Pub/Sub agent', role: 'pubsub.publisher', on: 'topic finalize-jobs-dlq', toggle: true},
+  };
+  const AT = {worker: [105, 70], topic: [335, 70], sub: [565, 70], agent: [565, 230], fin: [895, 230], dlq: [565, 370]};
+  const root = document.getElementById('life');
+  const on = k => root.querySelector(`input[data-g="${k}"]`).checked;
+  let scenario = 'ok', steps = [], i = 0;
+
+  function build() {
+    const s = [];
+    const add = (at, edges, text, grants = [], state = 'ok', attempts = null) =>
+      s.push({at, edges, text, grants, state, attempts});
+    add('worker', [], 'A worker uploads the last missing segment, lists the outputs and sees the full set.');
+    if (!on('pub')) {
+      add('worker', ['pub'], 'Pub/Sub refuses the publish with 403. The worker returns 500 for its own task, so that task is redelivered and the worker tries the publish again.', ['pub'], 'fail');
+      return s;
+    }
+    add('topic', ['pub'], 'The worker publishes FinalizeJob to the topic, as its runtime account transcode-worker.', ['pub']);
+    add('sub', ['copy'], 'A topic stores nothing itself. It copies the message into each of its subscriptions; finalize-jobs has one.');
+    const fails = scenario === 'fail' || !on('inv');
+    const code = on('inv') ? 500 : 403;
+    for (const n of [1, 5]) {
+      if (n === 1) {
+        add('agent', ['take'], 'The Pub/Sub agent takes the message to deliver it. This needs no IAM role: running the subscription is its own job.', [], 'ok', 0);
+      } else {
+        add('agent', ['take'], 'Attempts 2, 3 and 4 go the same way. Pub/Sub waits between them, from 10 s doubling to 600 s. Attempt 5 starts.', [], 'ok', 4);
+      }
+      add('fin', ['push'], 'The agent signs an OIDC token as transcode-push and POSTs to /finalize. Cloud Run lets it in only if transcode-push holds run.invoker.', ['tok', 'inv'], on('inv') ? 'ok' : 'fail', n - 1);
+      if (!fails) {
+        add('agent', ['resp'], 'The finalizer joins the MP4s, writes done.json and returns 204.', [], 'ok', 0);
+        add('sub', ['remove'], 'A 2xx is an ack. Pub/Sub deletes the message from finalize-jobs-push. Done.', [], 'done', 0);
+        return s;
+      }
+      const why = code === 403 ? 'Cloud Run rejects the push with 403' : 'The finalizer fails and returns 500';
+      add('agent', ['resp'], `${why}. Any non-2xx counts as failed attempt ${n} of 5.`, [], 'fail', n);
+    }
+    if (!on('dsub') || !on('dpub')) {
+      add('agent', ['remove', 'dlq'], 'Dead-lettering needs both grants, and one is off. The message stays in finalize-jobs-push and keeps being redelivered until it expires after 7 days.', ['dsub', 'dpub'], 'fail', 5);
+      return s;
+    }
+    add('dlq', ['remove', 'dlq'], 'After 5 failed attempts the agent moves the message: it takes it off finalize-jobs-push (subscriber there) and publishes it to finalize-jobs-dlq (publisher there).', ['dsub', 'dpub'], 'ok', 5);
+    add('dlq', [], 'finalize-jobs-dlq has no subscription in infra/ today, so nothing keeps the message: it is dropped. A pull subscription on the DLQ would hold it for inspection.', [], 'fail', 5);
+    return s;
+  }
+
+  function grantCard(k) {
+    const g = G[k], off = g.toggle && !on(k);
+    return `<div class="lg ${off ? 'off' : ''}"><b>${g.who}</b> needs <code>${g.role}</code> on ${g.on}` +
+      `<span class="tf">${off ? 'switched off: ' : 'infra/: '}<code>${g.tf}</code></span></div>`;
+  }
+
+  function render() {
+    const st = steps[i];
+    root.querySelectorAll('.le').forEach(e => {
+      const hot = st.edges.includes(e.dataset.e);
+      e.classList.toggle('hot', hot && st.state !== 'fail');
+      e.classList.toggle('bad', hot && st.state === 'fail');
+      e.setAttribute('marker-end', `url(#lifeHead-${!hot ? 'idle' : st.state === 'fail' ? 'bad' : 'hot'})`);
+    });
+    root.querySelectorAll('.ln').forEach(n => n.classList.toggle('hot', n.dataset.n === st.at));
+    const [x, y] = AT[st.at];
+    const dot = root.querySelector('#life-dot');
+    dot.setAttribute('transform', `translate(${x} ${y + 34})`);
+    dot.classList.toggle('bad', st.state === 'fail');
+    root.querySelectorAll('.pip').forEach((p, k) => p.classList.toggle('used', st.attempts !== null && k < st.attempts));
+    root.querySelector('#life-n').textContent = `Step ${i + 1} of ${steps.length}`;
+    root.querySelector('#life-text').textContent = st.text;
+    root.querySelector('#life-text').className = 'lt ' + st.state;
+    root.querySelector('#life-grants').innerHTML = st.grants.length
+      ? st.grants.map(grantCard).join('') : '<div class="lg none">No IAM role used in this step.</div>';
+    root.querySelector('#life-prev').disabled = i === 0;
+    root.querySelector('#life-next').disabled = i === steps.length - 1;
+  }
+
+  function reset() { steps = build(); i = 0; render(); }
+  root.querySelector('#life-prev').onclick = () => { i = Math.max(0, i - 1); render(); };
+  root.querySelector('#life-next').onclick = () => { i = Math.min(steps.length - 1, i + 1); render(); };
+  root.querySelectorAll('button[data-s]').forEach(b => b.onclick = () => {
+    scenario = b.dataset.s;
+    root.querySelectorAll('button[data-s]').forEach(x => x.classList.toggle('sel', x === b));
+    reset();
+  });
+  root.querySelectorAll('input[data-g]').forEach(c => c.onchange = reset);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight') root.querySelector('#life-next').click();
+    if (e.key === 'ArrowLeft') root.querySelector('#life-prev').click();
+  });
+  reset();
+})();
+"""
+
+LIFE_CSS = """
+#life .ctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin: 6px 0 4px; }
+#life button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); cursor: pointer; }
+#life button.sel { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+#life button:disabled { opacity: .4; cursor: default; }
+#life .toggles { display:flex; flex-wrap:wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
+#life .toggles label { cursor: pointer; }
+#life .le { stroke: var(--muted); stroke-width: 1.3; fill: none; opacity: .45; transition: all .3s; }
+#life .le.hot { stroke: var(--accent); stroke-width: 3; opacity: 1; }
+#life .le.bad { stroke: var(--bad); stroke-width: 3; opacity: 1; }
+#life .ln rect { transition: all .3s; }
+#life .ln.hot rect { stroke: var(--accent); stroke-width: 2.6; }
+#life-dot { transition: transform .5s ease; } #life-dot circle { fill: var(--accent); }
+#life-dot.bad circle { fill: var(--bad); }
+#life .pip { fill: var(--card); stroke: var(--muted); } #life .pip.used { fill: var(--bad); stroke: var(--bad); }
+#life .panel { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-height: 120px; }
+#life .lt { font-size: 15px; margin: 2px 0 10px; } #life .lt.fail { color: var(--bad); } #life .lt.done { color: var(--ok); }
+#life .lg { font-size: 13.5px; border-left: 3px solid var(--accent); padding: 4px 10px; margin: 6px 0; }
+#life .lg.off { border-color: var(--bad); color: var(--bad); } #life .lg.none { border-color: var(--line); color: var(--muted); }
+#life .lg .tf { display:block; font-size: 12px; color: var(--muted); }
+"""
+
+
+def life_of_finalize_job() -> str:
+    """An interactive walk through one FinalizeJob: publish, push, retries, dead-letter, with grants to switch off."""
+    # One fixed-size arrowhead per edge state; the script swaps them with the line's colour.
+    heads = "".join(
+        f'<marker id="lifeHead-{state}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" '
+        f'markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--{colour})"/></marker>'
+        for state, colour in (("idle", "muted"), ("hot", "accent"), ("bad", "bad"))
+    )
+    parts = [f"<defs>{heads}</defs>"]
+    for eid, (x1, y1, x2, y2, label, lx, ly, anchor) in LIFE_EDGES.items():
+        parts.append(
+            f'<line class="le" data-e="{eid}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" marker-end="url(#lifeHead-idle)"/>'
+            f'<text class="tm" x="{lx}" y="{ly}" text-anchor="{anchor}">{esc(label)}</text>'
+        )
+    for nid, (x, y, title, sub) in LIFE_NODES.items():
+        cls = "box infra" if nid == "agent" else "box"
+        parts.append(
+            f'<g class="ln" data-n="{nid}"><rect class="{cls}" x="{x}" y="{y}" width="{LIFE_W}" height="{LIFE_H}" rx="8"/>'
+            f'<text class="t1" x="{x + LIFE_W / 2}" y="{y + 26}" text-anchor="middle">{esc(title)}</text>'
+            f'<text class="t2" x="{x + LIFE_W / 2}" y="{y + 44}" text-anchor="middle">{esc(sub)}</text></g>'
+        )
+    parts.append('<text class="tm" x="665" y="58">failed attempts</text>')
+    parts += [f'<circle class="pip" cx="{671 + 18 * k}" cy="74" r="6"/>' for k in range(5)]
+    parts.append('<g id="life-dot"><circle r="7"/></g>')
+    svg = '<svg viewBox="0 0 1000 410" role="img" aria-label="Life of a FinalizeJob">' + "".join(parts) + "</svg>"
+    toggles = "".join(
+        f'<label><input type="checkbox" data-g="{k}" checked> {esc(label)}</label>'
+        for k, label in [("pub", "worker may publish"), ("inv", "transcode-push may invoke"),
+                         ("dsub", "agent: subscriber on finalize-jobs-push"), ("dpub", "agent: publisher on finalize-jobs-dlq")]
+    )
+    return (
+        f"<style>{LIFE_CSS}</style>"
+        '<h2 class="sub">Life of a FinalizeJob</h2>'
+        "<p>Step through one message. Pick an outcome, then switch a grant off to see where it breaks. "
+        "Arrow keys work too.</p>"
+        '<div id="life">'
+        '<div class="ctl"><button data-s="ok" class="sel">Finalizer succeeds</button>'
+        '<button data-s="fail">Finalizer keeps failing</button></div>'
+        f'<div class="toggles">Grants: {toggles}</div>'
+        f"<figure>{svg}</figure>"
+        '<div class="panel"><div class="ctl"><button id="life-prev">← Back</button><button id="life-next">Next →</button>'
+        '<span class="tm" id="life-n"></span></div>'
+        '<p class="lt" id="life-text"></p><div id="life-grants"></div></div>'
+        "</div>"
+        f"<script>{LIFE_JS}</script>"
+    )
+
+
 def stage2_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
     def table(head: list[str], rows: list[tuple]) -> str:
         ths = "".join(f"<th>{esc(h)}</th>" for h in head)
@@ -1042,6 +1232,7 @@ def stage2_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
         + '<h2 class="sub">Decisions</h2>' + decisions
         + '<h2 class="sub">Infrastructure added</h2>' + resources
         + identities_section()
+        + life_of_finalize_job()
         + '<h2 class="sub">Runbook</h2>'
         + _figure(runbook_map(PIPE_RUNBOOK, "Stage 2 runbook"), "A fresh apply: Stage 1 is torn down, and the stack "
                   "now lives in infra/, one file per component.")
