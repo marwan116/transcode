@@ -91,7 +91,7 @@ h2.sub { font-size: 15px; margin: 22px 0 6px; color: var(--muted); text-transfor
 STATUS_CLASS = {
     "implemented": "c-ok", "logic implemented": "c-ok", "config draft": "c-warn",
     "scaffold": "c-warn", "spec only": "c-plan", "planned": "c-plan", "passed": "c-ok",
-    "failed": "c-bad", "error": "c-bad", "skipped": "c-warn",
+    "failed": "c-bad", "error": "c-bad", "skipped": "c-warn", "design": "c-warn", "done": "c-ok",
 }
 
 
@@ -251,10 +251,12 @@ def sequence(participants: list[str], steps: list[tuple[str, str, str, str]], ca
     for k, (src, dst, label, kind) in enumerate(steps):
         y = top + 30 + row * k
         if src == dst:
-            x = xs[src]
+            box_w = min(170, 8 * len(label) + 14)
+            # A self-step on the last lifeline is drawn to its left, so it stays inside the viewBox.
+            bx = xs[src] + 6 if xs[src] + 6 + box_w <= width else xs[src] - 6 - box_w
             parts.append(
-                f'<rect class="step" x="{x + 6}" y="{y - 12}" width="{min(170, 8 * len(label) + 14)}" height="22" rx="5"/>'
-                f'<text class="tl" x="{x + 13}" y="{y + 3}">{esc(label)}</text>'
+                f'<rect class="step" x="{bx}" y="{y - 12}" width="{box_w}" height="22" rx="5"/>'
+                f'<text class="tl" x="{bx + 7}" y="{y + 3}">{esc(label)}</text>'
             )
             continue
         cls = "msg resp" if kind == "resp" else "msg"
@@ -642,18 +644,18 @@ def stage1_map() -> str:
     return f'<svg viewBox="0 0 1000 340" role="img" aria-label="MVP flow">' + "".join(parts) + "</svg>"
 
 
-def runbook_map() -> str:
-    """Draw the eight runbook steps as a snake: left to right, then right to left."""
+def runbook_map(steps: list[tuple[str, str]] = RUNBOOK, label: str = "Runbook steps") -> str:
+    """Draw up to eight runbook steps as a snake: left to right, then right to left."""
     box_w, box_h = 220, 74
     parts = []
     positions = []
-    for i in range(len(RUNBOOK)):
+    for i in range(len(steps)):
         row, col = divmod(i, 4)
         col = col if row == 0 else 3 - col
         positions.append((30 + col * 245, 20 + row * 120))
     marker = _next_id("arrRB")
     parts.append(_arrow_defs(marker))
-    for i in range(len(RUNBOOK) - 1):
+    for i in range(len(steps) - 1):
         (x1, y1), (x2, y2) = positions[i], positions[i + 1]
         if y1 == y2:
             sx = x1 + box_w if x2 > x1 else x1
@@ -665,13 +667,13 @@ def runbook_map() -> str:
             parts.append(
                 f'<line class="edge" x1="{xx}" y1="{y1 + box_h}" x2="{xx}" y2="{y2}" marker-end="url(#{marker})"/>'
             )
-    for (x, y), (cmd, desc) in zip(positions, RUNBOOK):
+    for (x, y), (cmd, desc) in zip(positions, steps):
         parts.append(f'<rect class="box" x="{x}" y="{y}" width="{box_w}" height="{box_h}" rx="8"/>')
         parts.append(
             f'<text class="t1" x="{x + 14}" y="{y + 30}" style="font-family:ui-monospace,Menlo,monospace">{esc(cmd)}</text>'
         )
         parts.append(f'<text class="t2" x="{x + 14}" y="{y + 52}">{esc(desc)}</text>')
-    return '<svg viewBox="0 0 1000 280" role="img" aria-label="Runbook steps">' + "".join(parts) + "</svg>"
+    return f'<svg viewBox="0 0 1000 280" role="img" aria-label="{esc(label)}">' + "".join(parts) + "</svg>"
 
 
 def terraform_validate() -> str:
@@ -744,11 +746,172 @@ def stage1_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
     )
 
 
+# Stage 2 map. kind: "new" is added in Stage 2, "svc" already exists, "actor" is outside the system.
+PIPE_NODES = {
+    "upload":    dict(t="make upload", s="fixture → raw bucket", x=20, y=30, kind="actor"),
+    "raw":       dict(t="GCS raw bucket", s="{job}/source.mp4", x=230, y=30, kind="new"),
+    "splitter":  dict(t="Splitter", s="Cloud Run · POST /upload", x=440, y=30, kind="new"),
+    "tasks":     dict(t="Pub/Sub", s="transcode-tasks", x=650, y=30, kind="svc"),
+    "worker":    dict(t="Worker × N", s="+ fan-in check", x=830, y=150, kind="svc"),
+    "work":      dict(t="GCS work bucket", s="segments · outputs", x=440, y=270, kind="svc"),
+    "final_t":   dict(t="Pub/Sub", s="finalize-jobs", x=830, y=270, kind="new"),
+    "finalizer": dict(t="Finalizer", s="Cloud Run · POST /finalize", x=650, y=390, kind="new"),
+    "out":       dict(t="final MP4s", s="{job}/final/{r}.mp4", x=440, y=390, kind="new"),
+}
+PIPE_EDGES = [
+    ("upload", "raw", "upload", False),
+    ("raw", "splitter", "Eventarc", False),
+    ("splitter", "tasks", "tasks", False),
+    ("tasks", "worker", "push", False),
+    ("splitter", "work", "segments · manifest", False),
+    ("worker", "work", "output · list", False),
+    ("worker", "final_t", "set complete", False),
+    ("final_t", "finalizer", "push", False),
+    ("finalizer", "out", "concat", False),
+]
+PIPE_LABEL_AT = {
+    ("tasks", "worker"): (850, 105),
+    ("splitter", "work"): (440, 170),
+    ("worker", "work"): (700, 225),
+    ("worker", "final_t"): (950, 245),
+    ("final_t", "finalizer"): (880, 375),
+}
+
+PIPE_RUNBOOK = [
+    ("make teardown", "Once: Stage 1 layout"),
+    ("make test", "Local evals"),
+    ("make infra-plan", "Read the plan"),
+    ("make infra-apply", "Placeholder image"),
+    ("make deploy", "One image, three services"),
+    ("make upload", "Fixture → raw; job ID"),
+    ("make verify-pipeline", "Check each MP4"),
+    ("make teardown", "When done"),
+]
+
+
+def stage2_map() -> str:
+    """Draw the Stage 2 flow. Boxes added in Stage 2 are highlighted; existing ones are plain."""
+    hw, hh = NODE_W / 2, NODE_H / 2
+    marker = _next_id("arrS2")
+    parts = [_arrow_defs(marker)]
+    for a, b, label, dashed in PIPE_EDGES:
+        na, nb = PIPE_NODES[a], PIPE_NODES[b]
+        ca, cb = (na["x"] + hw, na["y"] + hh), (nb["x"] + hw, nb["y"] + hh)
+        x1, y1 = _clip(*ca, hw, hh, *cb)
+        x2, y2 = _clip(*cb, hw, hh, *ca)
+        hot = "new" in (na["kind"], nb["kind"]) or (a, b) == ("worker", "final_t")
+        cls = "edge" + (" hl" if hot else "") + (" dash" if dashed else "")
+        parts.append(
+            f'<line class="{cls}" x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" marker-end="url(#{marker})"/>'
+        )
+        if (a, b) in PIPE_LABEL_AT:
+            lx, ly = PIPE_LABEL_AT[(a, b)]
+            parts.append(f'<text class="tm" x="{lx}" y="{ly}" text-anchor="middle">{esc(label)}</text>')
+        else:
+            parts.append(f'<text class="tm" x="{(x1 + x2) / 2:.0f}" y="{(y1 + y2) / 2 - 14:.0f}" text-anchor="middle">{esc(label)}</text>')
+    for n in PIPE_NODES.values():
+        cls = {"new": "box hl", "actor": "box infra", "svc": "box"}[n["kind"]]
+        parts.append(
+            f'<rect class="{cls}" x="{n["x"]}" y="{n["y"]}" width="{NODE_W}" height="{NODE_H}" rx="8"/>'
+            f'<text class="t1" x="{n["x"] + hw}" y="{n["y"] + 24}" text-anchor="middle">{esc(n["t"])}</text>'
+            f'<text class="t2" x="{n["x"] + hw}" y="{n["y"] + 41}" text-anchor="middle">{esc(n["s"])}</text>'
+        )
+    return '<svg viewBox="0 0 1000 460" role="img" aria-label="Stage 2 flow">' + "".join(parts) + "</svg>"
+
+
+def stage2_page(urls: dict, overview_url: str) -> str:
+    def table(head: list[str], rows: list[tuple]) -> str:
+        ths = "".join(f"<th>{esc(h)}</th>" for h in head)
+        trs = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+        return f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>"
+
+    c = lambda s: f"<code>{esc(s)}</code>"  # noqa: E731
+    markers = table(["Object in the work bucket", "Written by", "Means"], [
+        (c("{job}/segments/{i}.ts"), "splitter", "source segment"),
+        (c("{job}/manifest.json"), "splitter, before publishing", "segment count and renditions: the fan-in target"),
+        (c("{job}/tasks.published"), "splitter, last", "split complete; a repeated upload event skips"),
+        (c("{job}/{r}/{i}.ts"), "worker", "transcoded segment; the worker counts these"),
+        (c("{job}/final/{r}.mp4"), "finalizer", "joined output"),
+        (c("{job}/final/done.json"), "finalizer, last", "job finished; a repeated FinalizeJob skips"),
+    ])
+    fan_in = sequence(
+        ["Worker A", "Worker B", "GCS work", "finalize-jobs", "Finalizer"],
+        [
+            ("Worker A", "GCS work", "upload 720p/00002.ts", "req"),
+            ("Worker A", "GCS work", "list outputs", "req"),
+            ("GCS work", "Worker A", "8 of 9: stop", "resp"),
+            ("Worker B", "GCS work", "upload 480p/00001.ts", "req"),
+            ("Worker B", "GCS work", "list outputs", "req"),
+            ("GCS work", "Worker B", "9 of 9", "resp"),
+            ("Worker B", "finalize-jobs", "FinalizeJob", "req"),
+            ("finalize-jobs", "Finalizer", "push", "req"),
+            ("Finalizer", "Finalizer", "concat ×3", "self"),
+            ("Finalizer", "GCS work", "final/*.mp4, then done.json", "req"),
+        ],
+        "Fan-in sequence",
+    )
+    decisions = table(["Decision", "Why"], [
+        ("At-least-once FinalizeJob, idempotent finalizer",
+         "An exactly-once claim can be lost if a worker dies between claim and publish, which strands the job. "
+         "A duplicate only costs one extra concat."),
+        ("Fan-in by listing outputs", "No counter to keep in sync. Lists are strongly consistent. Stage 3 swaps in a Firestore counter."),
+        ("Separate raw bucket", "Eventarc filters Cloud Storage events by bucket only, so the splitter's own writes can't trigger it."),
+        ("One image, three commands", "One build per deploy; every service runs the same ffmpeg."),
+        ("One Terraform stack that grows", "infra/ with a file per component: one plan, one teardown."),
+    ])
+    resources = table(["Resource", "Name", "Notes"], [
+        ("API", c("eventarc"), ""),
+        ("Bucket", c("{project}-transcode-raw"), "7-day lifecycle"),
+        ("Service accounts", c("transcode-splitter") + ", " + c("transcode-finalizer") + ", " + c("transcode-eventarc"), "one per caller"),
+        ("Topics", c("finalize-jobs") + ", " + c("finalize-jobs-dlq"), ""),
+        ("Subscription", c("finalize-jobs-push"), "OIDC, 5 attempts"),
+        ("Eventarc trigger", c("transcode-uploads"), "object finalized on raw → splitter /upload"),
+        ("Cloud Run", c("transcode-splitter"), "2 vCPU, 4 GiB"),
+        ("Cloud Run", c("transcode-finalizer"), "2 vCPU, 2 GiB"),
+        ("IAM", "Cloud Storage service agent", "pubsub.publisher, needed for Cloud Storage triggers"),
+        ("IAM", c("transcode-worker"), "+ publish to finalize-jobs"),
+    ])
+    evals = table(["Eval", "File", "Status"], [
+        ("Splitter: an upload writes segments and the manifest, publishes 9 tasks, then the marker", c("test_splitter_app.py"), chip("planned")),
+        ("Splitter: other names, repeats and non-video publish nothing", c("test_splitter_app.py"), chip("planned")),
+        ("Worker: only the task that completes the set publishes FinalizeJob", c("test_worker_app.py"), chip("planned")),
+        ("Finalizer: one MP4 per rendition, then done.json; repeats do no work", c("test_finalizer_app.py"), chip("planned")),
+        ("Cloud: upload → one MP4 per rendition at source length and preset size", c("test_pipeline_cloud.py"), chip("planned")),
+    ])
+    body = (
+        f'<p>{chip("design")} The splitter and finalizer become Cloud Run services. An upload starts the job, '
+        "and the worker that finishes the last task starts the finalizer. Highlighted boxes and arrows are new.</p>"
+        + _figure(stage2_map(), "Stage 2. The publish script is gone: Eventarc starts the splitter, and the last "
+                  "worker sends FinalizeJob. There's no database yet, so the job's state is in object names.")
+        + '<h2 class="sub">Job state without a database</h2>' + markers
+        + '<h2 class="sub">Fan-in</h2>'
+        + _figure(fan_in, "Each worker counts outputs after its own upload. Only a worker that sees the full set "
+                  "publishes. Two workers can both see it and both publish; the finalizer's done.json check absorbs the repeat.")
+        + '<h2 class="sub">Decisions</h2>' + decisions
+        + '<h2 class="sub">Infrastructure added</h2>' + resources
+        + '<h2 class="sub">Runbook</h2>'
+        + _figure(runbook_map(PIPE_RUNBOOK, "Stage 2 runbook"), "Tear Stage 1 down once first: its state lives in "
+                  "infra/mvp/, and the stack moves to infra/.")
+        + '<h2 class="sub">Evals (gate)</h2>' + evals
+        + "<p>Out of scope: Firestore, job status and progress, API, gateway, UI, a separate outputs bucket, signed URLs.</p>"
+    )
+    nav = f'<a href="{esc(overview_url)}">← Architecture overview</a>'
+    if "stage1" in urls:
+        nav += f' · <a href="{esc(urls["stage1"])}">Stage 1: MVP</a>'
+    return page(
+        "Stage 2: Pipeline",
+        "Upload in, one MP4 per rendition out. Splitter on Eventarc, worker fan-in, finalizer.",
+        nav,
+        body,
+        "docs/stages/02-pipeline.md",
+    )
+
+
 def roadmap_html() -> str:
     stages = [
         ("0. Local", "Transcode logic, splitter, finalizer and a local runner", "done"),
-        ("1. MVP", "Worker on Cloud Run, fed by Pub/Sub push, with Terraform", "code done"),
-        ("2. Pipeline", "Splitter on Eventarc, finalizer, outputs in GCS", "planned"),
+        ("1. MVP", "Worker on Cloud Run, fed by Pub/Sub push, with Terraform", "done"),
+        ("2. Pipeline", "Splitter on Eventarc, finalizer, outputs in GCS", "design"),
         ("3. Jobs", "API and Firestore state, progress counter", "planned"),
         ("4. Public", "Gateway with Firebase auth, UI, per-user limits", "planned"),
         ("5. Scale", "Load tests and failure injection", "planned"),
@@ -828,7 +991,8 @@ def main() -> None:
     for key in SPECS:
         (OUT / f"{key}.html").write_text(pages[key])
     (OUT / "stage1.html").write_text(stage1_page(urls, overview_url, rows))
-    print(f"wrote {len(SPECS) + 2} pages to {OUT}")
+    (OUT / "stage2.html").write_text(stage2_page(urls, overview_url))
+    print(f"wrote {len(SPECS) + 3} pages to {OUT}")
 
 
 if __name__ == "__main__":
