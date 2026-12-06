@@ -36,6 +36,7 @@ publish:         ## Publish a synthetic test job. Prints the job ID.
 	uv run python scripts/mvp_publish.py --project $(PROJECT) --bucket $$($(TF) output -raw work_bucket) --topic $$($(TF) output -raw tasks_topic)
 
 verify:          ## Check the outputs of a job. Usage: make verify JOB=j-1234567890
+	@test -n "$(JOB)" || { echo "JOB is required: make verify JOB=<id printed by make publish>"; exit 1; }
 	TRANSCODE_WORK_BUCKET=$$($(TF) output -raw work_bucket) TRANSCODE_JOB_ID=$(JOB) uv run pytest -m cloud -v
 
 test-cloud: verify ## Alias for verify
