@@ -17,4 +17,9 @@ terraform {
 provider "google" {
   project = var.project_id
   region  = var.region
+
+  # Billing budgets need a quota project. Send this project with every request,
+  # so the budget call does not fall back to the local ADC quota project.
+  user_project_override = true
+  billing_project       = var.project_id
 }
