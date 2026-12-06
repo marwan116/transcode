@@ -819,7 +819,158 @@ def stage2_map() -> str:
     return '<svg viewBox="0 0 1000 460" role="img" aria-label="Stage 2 flow">' + "".join(parts) + "</svg>"
 
 
-def stage2_page(urls: dict, overview_url: str) -> str:
+# Push identities. Columns: what holds the push config, who sends, the identity in the
+# token, the service it may call. Boxes are (x, y, w, h, title, subtitle lines, class).
+ID_COLS = {"sub": 20, "agent": 240, "id": 560, "svc": 810}
+ID_W, ID_H = 170, 56
+ID_BOXES = {
+    "tasks_sub":  (ID_COLS["sub"], 40, ID_W, ID_H, "transcode-tasks-push", ["subscription → /tasks"], "box"),
+    "final_sub":  (ID_COLS["sub"], 140, ID_W, ID_H, "finalize-jobs-push", ["subscription → /finalize"], "box"),
+    "trigger":    (ID_COLS["sub"], 280, ID_W, ID_H, "transcode-uploads", ["Eventarc trigger"], "box"),
+    "gcs_agent":  (ID_COLS["sub"], 390, ID_W, ID_H, "Cloud Storage agent", ["Google-managed"], "box infra"),
+    "agent":      (ID_COLS["agent"], 40, ID_W, 296, "Pub/Sub service agent",
+                   ["Google-managed,", "one per project.", "Sends every push in", "the project, including", "Eventarc's."],
+                   "box infra"),
+    "push":       (ID_COLS["id"], 90, ID_W, ID_H, "transcode-push", ["service account you made"], "box hl"),
+    "eventarc":   (ID_COLS["id"], 280, ID_W, ID_H, "transcode-eventarc", ["service account you made"], "box hl"),
+    "worker":     (ID_COLS["svc"], 40, ID_W, ID_H, "transcode-worker", ["Cloud Run"], "box"),
+    "finalizer":  (ID_COLS["svc"], 140, ID_W, ID_H, "transcode-finalizer", ["Cloud Run"], "box"),
+    "splitter":   (ID_COLS["svc"], 280, ID_W, ID_H, "transcode-splitter", ["Cloud Run"], "box"),
+}
+
+
+def identity_map() -> str:
+    """Draw the two push chains: the Pub/Sub agent signs a token as a caller SA, and Cloud Run checks that SA."""
+    marker = _next_id("arrID")
+    parts = [_arrow_defs(marker)]
+
+    def line(x1: float, y1: float, x2: float, y2: float, dash: bool = False) -> None:
+        cls = "edge dash" if dash else "edge"
+        parts.append(f'<line class="{cls}" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" marker-end="url(#{marker})"/>')
+
+    def text(x: float, y: float, s: str, cls: str = "tm") -> None:
+        parts.append(f'<text class="{cls}" x="{x}" y="{y}" text-anchor="middle">{esc(s)}</text>')
+
+    for x, head in [(ID_COLS["sub"], "Push config lives in"), (ID_COLS["agent"], "Sends the request"),
+                    (ID_COLS["id"], "Identity in the token"), (ID_COLS["svc"], "Service it may call")]:
+        text(x + ID_W / 2, 22, head, "t2")
+
+    # Each push config hands its message to the one Pub/Sub agent.
+    agent_x = ID_COLS["agent"]
+    for key in ("tasks_sub", "final_sub", "trigger"):
+        x, y, w, h, *_ = ID_BOXES[key]
+        line(x + w, y + h / 2, agent_x, y + h / 2)
+    gx, gy, gw, _, *_ = ID_BOXES["gcs_agent"]
+    line(gx + gw / 2, gy, gx + gw / 2, 336)
+    parts.append(f'<text class="tm" x="{gx + gw / 2 + 8}" y="{gy - 20}">publishes events</text>')
+    parts.append(f'<text class="tm" x="{gx + gw / 2 + 8}" y="{gy - 6}">(pubsub.publisher)</text>')
+
+    # The agent signs a token as each caller SA.
+    for key, below in (("push", "tokenCreator on this SA"), ("eventarc", "agent's default role")):
+        x, y, w, h, *_ = ID_BOXES[key]
+        cy = y + h / 2
+        line(agent_x + ID_W, cy, x, cy)
+        mid = (agent_x + ID_W + x) / 2
+        text(mid, cy - 8, "signs token as")
+        text(mid, cy + 18, below)
+
+    # Cloud Run lets a request in only if the token's SA holds run.invoker on that service.
+    px, py, pw, ph, *_ = ID_BOXES["push"]
+    for key in ("worker", "finalizer"):
+        x, y, w, h, *_ = ID_BOXES[key]
+        line(px + pw, py + ph / 2, x, y + h / 2)
+    text((px + pw + ID_COLS["svc"]) / 2, py + ph / 2 + 4, "run.invoker")
+    ex, ey, ew, eh, *_ = ID_BOXES["eventarc"]
+    line(ex + ew, ey + eh / 2, ID_COLS["svc"], ey + eh / 2)
+    text((ex + ew + ID_COLS["svc"]) / 2, ey + eh / 2 - 8, "run.invoker")
+
+    for x, y, w, h, title, subs, cls in ID_BOXES.values():
+        top = y + 24 if h == ID_H else y + h / 2 - 8 * len(subs)
+        parts.append(f'<rect class="{cls}" x="{x}" y="{y}" width="{w}" height="{h}" rx="8"/>')
+        parts.append(f'<text class="t1" x="{x + w / 2}" y="{top}" text-anchor="middle">{esc(title)}</text>')
+        for i, s in enumerate(subs):
+            parts.append(f'<text class="t2" x="{x + w / 2}" y="{top + 17 + 15 * i}" text-anchor="middle">{esc(s)}</text>')
+    return '<svg viewBox="0 0 1000 460" role="img" aria-label="Push identities">' + "".join(parts) + "</svg>"
+
+
+def file_status(rows: list[dict], file: str) -> str:
+    """One status for a test file from the live run: failed if any fail, skipped if all skip."""
+    statuses = {r["status"] for r in rows if r["file"] == file}
+    if not statuses:
+        return "planned"
+    if statuses & {"failure", "error"}:
+        return "failed"
+    return "skipped" if statuses == {"skipped"} else "passed"
+
+
+def identities_section() -> str:
+    """Explain why a push carries a token for a separate caller SA, and which grants make it work."""
+    c = lambda s: f"<code>{esc(s)}</code>"  # noqa: E731
+
+    def table(head: list[str], rows: list[tuple]) -> str:
+        ths = "".join(f"<th>{esc(h)}</th>" for h in head)
+        trs = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in r) + "</tr>" for r in rows)
+        return f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>"
+
+    accounts = table(["Account", "Email", "Made by", "Role in a push"], [
+        ("Pub/Sub service agent", c("service-{project number}@gcp-sa-pubsub.iam.gserviceaccount.com"),
+         "Google, per project", "Sends the HTTP request and signs its token. Serves every subscription in the project."),
+        ("Push caller", c("transcode-push@{project}.iam.gserviceaccount.com"),
+         c("apis.tf"), "Named in the token on pushes to the worker and the finalizer."),
+        ("Eventarc caller", c("transcode-eventarc@{project}.iam.gserviceaccount.com"),
+         c("splitter.tf"), "Named in the token on pushes to the splitter."),
+        ("Service runtime", c("transcode-worker@…") + ", " + c("transcode-splitter@…") + ", " + c("transcode-finalizer@…"),
+         "the service's file", "What each service runs as, for its bucket and topic access. Never named in a push token."),
+    ])
+    checks = table(["Check", "When", "Who needs what", "In infra/", "If missing"], [
+        ("1. Choose the identity", "terraform apply", "You need " + c("iam.serviceAccounts.actAs") + " on the SA to name it in a subscription or trigger.",
+         "Your Owner role has it.", "Creating the subscription or trigger fails."),
+        ("2. Sign the token", "each delivery", "The Pub/Sub agent needs " + c("iam.serviceAccountTokenCreator") + " on the SA.",
+         c("pubsub_mints_push_token") + " on " + c("transcode-push") + ". For " + c("transcode-eventarc") +
+         ", the agent's default role, which covers this in projects created after April 8, 2021.",
+         "Pub/Sub can't make the token; pushes fail and retry."),
+        ("3. Let the request in", "each request", "The SA in the token needs " + c("roles/run.invoker") + " on the service, "
+         "and the token's audience must match the service URL.",
+         c("push_invokes_worker") + ", " + c("push_invokes_finalizer") + ", " + c("eventarc_invokes_splitter"),
+         "Cloud Run rejects the push; Pub/Sub retries, then dead-letters."),
+    ])
+    reading = table(["Terraform resource", "The SA is", "Example", "Reads as"], [
+        (c("google_service_account_iam_member"), "the resource", c("pubsub_mints_push_token"),
+         "The Pub/Sub agent may sign tokens as " + c("transcode-push") + "."),
+        (c("google_cloud_run_v2_service_iam_member"), "the member", c("push_invokes_worker"),
+         c("transcode-push") + " may call " + c("transcode-worker") + "."),
+        (c("google_project_iam_member"), "the member", c("eventarc_receives_events"),
+         c("transcode-eventarc") + " may receive events, anywhere in the project."),
+    ])
+    alternatives = table(["Simpler option", "Why not"], [
+        ("Give the Pub/Sub agent " + c("run.invoker") + " directly",
+         "A push must name a service account you own, and the agent serves every subscription in the project. "
+         "Any of them could then reach these services."),
+        ("Give the agent " + c("tokenCreator") + " on the whole project",
+         "It could sign as every SA in the project, including the runtime accounts that hold bucket and topic roles. "
+         "The grant on one SA keeps it to the identity it needs."),
+        ("Use " + c("transcode-worker") + " as the push identity too",
+         "The caller and the runtime would be the same account. Calling a service and running it are separate rights, "
+         "so each gets its own SA."),
+    ])
+    return (
+        '<h2 class="sub">Who may call whom</h2>'
+        "<p>Every push to a service carries an OIDC token, and Cloud Run checks the service account named in it. "
+        "Google's Pub/Sub agent sends the request, but the token names a service account you made, which holds "
+        f"{c('run.invoker')} on just the services it should reach.</p>"
+        + _figure(identity_map(), "Two chains, one sender. Each subscription or trigger names a caller SA in its push "
+                  "config. The Pub/Sub agent signs the token as that SA, and Cloud Run lets the request in only if "
+                  "that SA holds run.invoker. Eventarc runs its own Pub/Sub subscription, so the same agent sends "
+                  "the splitter's pushes too. Highlighted boxes are the caller SAs.")
+        + accounts
+        + "<p>Three checks guard a push, at three different times:</p>" + checks
+        + "<p>Reading the bindings: every IAM binding is <i>member</i> gets <i>role</i> on <i>resource</i>. "
+        "The Terraform resource type names the resource. A service account can be either side.</p>" + reading
+        + "<p>Why a separate caller SA:</p>" + alternatives
+    )
+
+
+def stage2_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
     def table(head: list[str], rows: list[tuple]) -> str:
         ths = "".join(f"<th>{esc(h)}</th>" for h in head)
         trs = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
@@ -871,12 +1022,13 @@ def stage2_page(urls: dict, overview_url: str) -> str:
         ("IAM", "Cloud Storage service agent", "pubsub.publisher, needed for Cloud Storage triggers"),
         ("IAM", c("transcode-worker"), "+ publish to finalize-jobs"),
     ])
+    st = lambda f: chip(file_status(rows, f))  # noqa: E731
     evals = table(["Eval", "File", "Status"], [
-        ("Splitter: an upload writes segments and the manifest, publishes 9 tasks, then the marker", c("test_splitter_app.py"), chip("planned")),
-        ("Splitter: other names, repeats and non-video publish nothing", c("test_splitter_app.py"), chip("planned")),
-        ("Worker: only the task that completes the set publishes FinalizeJob", c("test_worker_app.py"), chip("planned")),
-        ("Finalizer: one MP4 per rendition, then done.json; repeats do no work", c("test_finalizer_app.py"), chip("planned")),
-        ("Cloud: upload → one MP4 per rendition at source length and preset size", c("test_pipeline_cloud.py"), chip("planned")),
+        ("Splitter: an upload writes segments and the manifest, publishes 9 tasks, then the marker", c("test_splitter_app.py"), st("test_splitter_app")),
+        ("Splitter: other names, repeats and non-video publish nothing", c("test_splitter_app.py"), st("test_splitter_app")),
+        ("Worker: only the task that completes the set publishes FinalizeJob", c("test_worker_app.py"), st("test_worker_app")),
+        ("Finalizer: one MP4 per rendition, then done.json; repeats do no work", c("test_finalizer_app.py"), st("test_finalizer_app")),
+        ("Cloud: upload → one MP4 per rendition at source length and preset size", c("test_pipeline_cloud.py"), st("test_pipeline_cloud")),
     ])
     body = (
         f'<p>{chip("code done")} {chip("deploy pending")} The splitter and finalizer become Cloud Run services. An upload starts the job, '
@@ -889,6 +1041,7 @@ def stage2_page(urls: dict, overview_url: str) -> str:
                   "publishes. Two workers can both see it and both publish; the finalizer's done.json check absorbs the repeat.")
         + '<h2 class="sub">Decisions</h2>' + decisions
         + '<h2 class="sub">Infrastructure added</h2>' + resources
+        + identities_section()
         + '<h2 class="sub">Runbook</h2>'
         + _figure(runbook_map(PIPE_RUNBOOK, "Stage 2 runbook"), "A fresh apply: Stage 1 is torn down, and the stack "
                   "now lives in infra/, one file per component.")
@@ -991,7 +1144,7 @@ def main() -> None:
     for key in SPECS:
         (OUT / f"{key}.html").write_text(pages[key])
     (OUT / "stage1.html").write_text(stage1_page(urls, overview_url, rows))
-    (OUT / "stage2.html").write_text(stage2_page(urls, overview_url))
+    (OUT / "stage2.html").write_text(stage2_page(urls, overview_url, rows))
     print(f"wrote {len(SPECS) + 3} pages to {OUT}")
 
 
