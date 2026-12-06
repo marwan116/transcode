@@ -45,7 +45,7 @@ Each grant is the smallest that works. Pub/Sub's own service agent (`service-{nu
 
 ## Image rollout
 
-The registry must exist before the image can be pushed, so the first apply uses a placeholder image (`us-docker.pkgs.dev/cloudrun/container/hello`, chosen when `worker_image` is empty). After `make image`, the second apply sets `worker_image` to the built tag.
+The registry must exist before the image can be pushed, so the first apply uses a placeholder image (`us-docker.pkg.dev/cloudrun/container/hello`, chosen when `worker_image` is empty). After `make image`, the second apply sets `worker_image` to the built tag.
 
 | Apply | `worker_image` | Result |
 |---|---|---|

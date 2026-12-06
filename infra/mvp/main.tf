@@ -4,7 +4,7 @@
 # Naming: every resource uses the "transcode-" prefix so a teardown is easy to spot.
 
 locals {
-  worker_image = var.worker_image != "" ? var.worker_image : "us-docker.pkgs.dev/cloudrun/container/hello"
+  worker_image = var.worker_image != "" ? var.worker_image : "us-docker.pkg.dev/cloudrun/container/hello"
 
   apis = [
     "run.googleapis.com",
