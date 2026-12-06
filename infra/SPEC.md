@@ -122,7 +122,8 @@ Set these in `terraform.tfvars`, which is gitignored. `terraform.tfvars.example`
 | Symptom | Likely cause | Check |
 |---|---|---|
 | `403` on a plan or apply | API not yet enabled or still propagating, or a missing role | `gcloud services list --enabled`; retry after a few minutes |
-| Trigger creation fails | Cloud Storage agent can't publish yet (IAM propagation) | Retry the apply |
+| Trigger creation fails: "Permission denied while using the Eventarc Service Agent" | Eventarc API just enabled; its service agent's permissions are still propagating | Wait a few minutes, then plan and apply again (only the trigger is left) |
+| Trigger creation fails on publishing | Cloud Storage agent can't publish yet (IAM propagation) | Retry the apply |
 | Upload, but no segments | Trigger not firing, or splitter rejects the call | Splitter logs; `gcloud eventarc triggers describe transcode-uploads --location REGION` |
 | Pushes return `403` | OIDC audience mismatch or invoker missing | Subscription `oidc_token.audience` equals the service URI |
 | Outputs complete, no final MP4s | `FinalizeJob` not published or not delivered | Worker logs for "published FinalizeJob"; pull `finalize-jobs-dlq-hold` |
