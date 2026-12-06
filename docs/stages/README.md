@@ -5,7 +5,7 @@ The system is built in stages. Each stage ends with a working, testable system, 
 | Stage | Adds | Gate | Status |
 |---|---|---|---|
 | 0. Local | Transcode logic, splitter, finalizer, contracts, local runner | L1–L3 pass locally | done |
-| 1. MVP | Worker on Cloud Run, fed by Pub/Sub push, with Terraform | worker app evals pass; `make verify` passes on a deployed stack | code done; deploy pending a GCP project |
+| 1. MVP | Worker on Cloud Run, fed by Pub/Sub push, with Terraform | worker app evals pass; `make verify` passes on a deployed stack | done (gate passed 2026-12-05, job `j-1796524480`, image `ec97724`) |
 | 2. Pipeline | Splitter on Eventarc, finalizer, outputs in GCS | an uploaded file produces an MP4 per rendition | planned |
 | 3. Jobs | API and Firestore state, progress counter | progress reaches 100% and matches the task count | planned |
 | 4. Public | Gateway with Firebase auth, UI, per-user limits | L4 and L6 evals pass | planned |

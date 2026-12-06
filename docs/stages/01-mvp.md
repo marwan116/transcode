@@ -65,7 +65,7 @@ make teardown      # 8. when done: destroy everything
 | Worker: malformed body and unknown rendition are acked | `evals/test_worker_app.py` | locally | passing |
 | Worker: missing segment is acked | `evals/test_worker_app.py` | locally | passing |
 | Worker: ffmpeg failure returns 500 | `evals/test_worker_app.py` | locally | passing |
-| Cloud: every rendition segment of a published job matches its preset | `evals/test_mvp_cloud.py` | `make verify` on a deployed stack | not run (needs a GCP project) |
+| Cloud: every rendition segment of a published job matches its preset | `evals/test_mvp_cloud.py` | `make verify` on a deployed stack | passing (2026-12-05, job `j-1796524480`) |
 | Terraform: formatting and configuration valid | `terraform fmt -check`, `terraform validate` | locally | passing |
 
 The gate is met when the local evals pass and `make verify` passes on a deployed stack.
