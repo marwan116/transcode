@@ -978,7 +978,7 @@ LIFE_NODES = {
     "sub":    (480, 40, "finalize-jobs-push", "subscription"),
     "agent":  (480, 200, "Pub/Sub agent", "Google-managed"),
     "fin":    (810, 200, "transcode-finalizer", "Cloud Run · /finalize"),
-    "dlq":    (480, 340, "finalize-jobs-dlq", "topic · no subscription"),
+    "dlq":    (480, 340, "finalize-jobs-dlq", "topic → dlq-hold sub"),
 }
 # Edge id: (x1, y1, x2, y2, label, label x, label y, anchor)
 LIFE_EDGES = {
@@ -997,8 +997,8 @@ LIFE_JS = r"""
     pub:  {tf: 'worker_publishes_finalize', who: 'transcode-worker', role: 'pubsub.publisher', on: 'topic finalize-jobs', toggle: true},
     tok:  {tf: 'pubsub_mints_push_token', who: 'Pub/Sub agent', role: 'iam.serviceAccountTokenCreator', on: 'service account transcode-push', toggle: false},
     inv:  {tf: 'push_invokes_finalizer', who: 'transcode-push', role: 'run.invoker', on: 'service transcode-finalizer', toggle: true},
-    dsub: {tf: 'finalize_dead_letter_subscriber', who: 'Pub/Sub agent', role: 'pubsub.subscriber', on: 'subscription finalize-jobs-push', toggle: true},
-    dpub: {tf: 'finalize_dead_letter_publisher', who: 'Pub/Sub agent', role: 'pubsub.publisher', on: 'topic finalize-jobs-dlq', toggle: true},
+    dsub: {tf: 'pubsub_acks_dead_lettered_finalize', who: 'Pub/Sub agent', role: 'pubsub.subscriber', on: 'subscription finalize-jobs-push', toggle: true},
+    dpub: {tf: 'pubsub_forwards_to_finalize_dlq', who: 'Pub/Sub agent', role: 'pubsub.publisher', on: 'topic finalize-jobs-dlq', toggle: true},
   };
   const AT = {worker: [105, 70], topic: [335, 70], sub: [565, 70], agent: [565, 230], fin: [895, 230], dlq: [565, 370]};
   const root = document.getElementById('life');
@@ -1038,7 +1038,7 @@ LIFE_JS = r"""
       return s;
     }
     add('dlq', ['remove', 'dlq'], 'After 5 failed attempts the agent moves the message: it takes it off finalize-jobs-push (subscriber there) and publishes it to finalize-jobs-dlq (publisher there).', ['dsub', 'dpub'], 'ok', 5);
-    add('dlq', [], 'finalize-jobs-dlq has no subscription in infra/ today, so nothing keeps the message: it is dropped. A pull subscription on the DLQ would hold it for inspection.', [], 'fail', 5);
+    add('dlq', [], 'A topic stores nothing, so the pull subscription finalize-jobs-dlq-hold keeps the message for 7 days. Inspect it with: gcloud pubsub subscriptions pull finalize-jobs-dlq-hold', [], 'done', 5);
     return s;
   }
 
@@ -1206,6 +1206,7 @@ def stage2_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
         ("Service accounts", c("transcode-splitter") + ", " + c("transcode-finalizer") + ", " + c("transcode-eventarc"), "one per caller"),
         ("Topics", c("finalize-jobs") + ", " + c("finalize-jobs-dlq"), ""),
         ("Subscription", c("finalize-jobs-push"), "OIDC, 5 attempts"),
+        ("Subscriptions", c("transcode-tasks-dlq-hold") + ", " + c("finalize-jobs-dlq-hold"), "pull; keep dead-lettered messages 7 days"),
         ("Eventarc trigger", c("transcode-uploads"), "object finalized on raw → splitter /upload"),
         ("Cloud Run", c("transcode-splitter"), "2 vCPU, 4 GiB"),
         ("Cloud Run", c("transcode-finalizer"), "2 vCPU, 2 GiB"),

@@ -22,10 +22,10 @@ output "service_urls" {
   }
 }
 
-output "dead_letter_topics" {
-  description = "Where messages land after max_delivery_attempts. Check them when a job stalls."
+output "dead_letter_subscriptions" {
+  description = "Pull these to see messages that failed max_delivery_attempts times. Check them when a job stalls."
   value = {
-    tasks    = google_pubsub_topic.tasks_dead_letter.name
-    finalize = google_pubsub_topic.finalize_dead_letter.name
+    tasks    = google_pubsub_subscription.tasks_dead_letter_hold.name
+    finalize = google_pubsub_subscription.finalize_dead_letter_hold.name
   }
 }

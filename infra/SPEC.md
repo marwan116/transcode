@@ -28,9 +28,11 @@ Terraform stack for the pipeline: an upload to the raw bucket starts the splitte
 | Topic | `transcode-tasks` | `TranscodeTask`, published by the splitter. |
 | Topic | `transcode-tasks-dlq` | Tasks that failed `max_delivery_attempts` times. |
 | Subscription | `transcode-tasks-push` | → worker `/tasks`, OIDC, ack deadline 600 s. |
+| Subscription | `transcode-tasks-dlq-hold` | Pull. Keeps dead-lettered tasks for 7 days; never expires. |
 | Topic | `finalize-jobs` | `FinalizeJob`, published by the worker. |
 | Topic | `finalize-jobs-dlq` | `FinalizeJob` messages that failed `max_delivery_attempts` times. |
 | Subscription | `finalize-jobs-push` | → finalizer `/finalize`, OIDC, ack deadline 600 s. |
+| Subscription | `finalize-jobs-dlq-hold` | Pull. Keeps dead-lettered `FinalizeJob` messages for 7 days; never expires. |
 | Budget | `transcode-learning` | Only if `billing_account_id` is set. Alerts at 50%, 90%, 100% of `budget_amount_usd`. |
 
 Each service's environment:
@@ -48,18 +50,18 @@ One service account per caller, each with the fewest roles that work.
 | Principal | Role | On | Why |
 |---|---|---|---|
 | `transcode-splitter` | `storage.objectViewer` | raw bucket | Read uploads. |
-| `transcode-splitter` | `storage.objectAdmin` | work bucket | Write segments, manifest, marker. |
+| `transcode-splitter` | `storage.objectUser` | work bucket | Write segments, manifest, marker. |
 | `transcode-splitter` | `pubsub.publisher` | `transcode-tasks` | Publish tasks. |
-| `transcode-worker` | `storage.objectAdmin` | work bucket | Read segments, write outputs, list for fan-in. |
+| `transcode-worker` | `storage.objectUser` | work bucket | Read segments, write outputs, list for fan-in. |
 | `transcode-worker` | `pubsub.publisher` | `finalize-jobs` | Publish `FinalizeJob`. |
-| `transcode-finalizer` | `storage.objectAdmin` | work bucket | Read outputs, write MP4s and `done.json`. |
+| `transcode-finalizer` | `storage.objectUser` | work bucket | Read outputs, write MP4s and `done.json`. |
 | `transcode-push` | `run.invoker` | worker, finalizer | Pub/Sub's OIDC calls must pass the Cloud Run check. |
 | `transcode-eventarc` | `run.invoker` | splitter | Eventarc's OIDC call must pass the Cloud Run check. |
 | `transcode-eventarc` | `eventarc.eventReceiver` | project | Required for a trigger's service account. |
 | Cloud Storage agent | `pubsub.publisher` | project | Cloud Storage events reach Eventarc through Pub/Sub. |
 | Pub/Sub agent | `iam.serviceAccountTokenCreator` | `transcode-push` | Pub/Sub mints the OIDC token as that account. |
-| Pub/Sub agent | `pubsub.publisher` | both DLQ topics | Forwards dead-lettered messages. |
-| Pub/Sub agent | `pubsub.subscriber` | both push subscriptions | Acks forwarded messages. |
+| Pub/Sub agent | `pubsub.publisher` | both DLQ topics | Forwards dead-lettered messages (`pubsub_forwards_to_*_dlq`). |
+| Pub/Sub agent | `pubsub.subscriber` | both push subscriptions | Removes a message from the push subscription once forwarded (`pubsub_acks_dead_lettered_*`). Pushing itself needs no role. |
 
 ## Invariants
 
@@ -104,7 +106,7 @@ Set these in `terraform.tfvars`, which is gitignored. `terraform.tfvars.example`
 | `work_bucket` | Cloud evals. |
 | `image_repository` | Reference for the image path. |
 | `service_urls` | Reference: the base URL of each service. |
-| `dead_letter_topics` | Where to look when a job stalls. |
+| `dead_letter_subscriptions` | Where to look when a job stalls: `gcloud pubsub subscriptions pull NAME --limit 10`. |
 
 ## Evals
 
@@ -123,8 +125,8 @@ Set these in `terraform.tfvars`, which is gitignored. `terraform.tfvars.example`
 | Trigger creation fails | Cloud Storage agent can't publish yet (IAM propagation) | Retry the apply |
 | Upload, but no segments | Trigger not firing, or splitter rejects the call | Splitter logs; `gcloud eventarc triggers describe transcode-uploads --location REGION` |
 | Pushes return `403` | OIDC audience mismatch or invoker missing | Subscription `oidc_token.audience` equals the service URI |
-| Outputs complete, no final MP4s | `FinalizeJob` not published or not delivered | Worker logs for "published FinalizeJob"; `finalize-jobs-dlq` |
-| Messages pile in a DLQ | The service returns `500` on every attempt | That service's Cloud Run logs |
+| Outputs complete, no final MP4s | `FinalizeJob` not published or not delivered | Worker logs for "published FinalizeJob"; pull `finalize-jobs-dlq-hold` |
+| Messages in a `*-dlq-hold` subscription | The service returned non-2xx on every attempt | That service's Cloud Run logs |
 
 ## Cost
 
@@ -140,3 +142,5 @@ Idle: near zero. Every service scales to zero, and both buckets expire objects a
 6. **Image tag is the git short SHA of `HEAD`.** `make image` builds the working tree, so commit before `make deploy`. Otherwise the tag names a commit that doesn't match the image.
 7. **One image, `APP` picks the service.** One build per deploy, and every service runs the same ffmpeg. An env var rather than a container command, so the placeholder image still starts on the first apply.
 8. **Raw uploads in their own bucket.** Eventarc filters Cloud Storage events by bucket only. A shared bucket would trigger the splitter on its own writes.
+9. **`objectUser` on the work bucket, not `objectAdmin`.** The services get, list and create objects, and an upload over an existing key also needs delete. `objectUser` covers all four. `objectAdmin` adds object IAM and retention overrides, which nothing uses; uniform bucket-level access rules out object IAM anyway. `objectCreator` plus `objectViewer` is too little: a redelivered task's re-upload would fail without delete.
+10. **A pull subscription on each dead-letter topic.** A topic keeps no messages, so without one, dead-lettered messages would be dropped.

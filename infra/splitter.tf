@@ -14,7 +14,7 @@ resource "google_storage_bucket_iam_member" "splitter_reads_raw" {
 
 resource "google_storage_bucket_iam_member" "splitter_writes_work" {
   bucket = google_storage_bucket.work.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectUser"
   member = "serviceAccount:${google_service_account.splitter.email}"
 }
 

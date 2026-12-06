@@ -8,7 +8,7 @@ resource "google_service_account" "worker" {
 
 resource "google_storage_bucket_iam_member" "worker_objects" {
   bucket = google_storage_bucket.work.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectUser"
   member = "serviceAccount:${google_service_account.worker.email}"
 }
 
@@ -28,7 +28,7 @@ resource "google_pubsub_topic" "tasks_dead_letter" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_pubsub_topic_iam_member" "tasks_dead_letter_publisher" {
+resource "google_pubsub_topic_iam_member" "pubsub_forwards_to_tasks_dlq" {
   topic  = google_pubsub_topic.tasks_dead_letter.name
   role   = "roles/pubsub.publisher"
   member = local.pubsub_agent
@@ -109,12 +109,23 @@ resource "google_pubsub_subscription" "tasks_push" {
     max_delivery_attempts = var.max_delivery_attempts
   }
 
-  depends_on = [google_pubsub_topic_iam_member.tasks_dead_letter_publisher]
+  depends_on = [google_pubsub_topic_iam_member.pubsub_forwards_to_tasks_dlq]
 }
 
 # The dead-letter forwarder acknowledges messages on the source subscription.
-resource "google_pubsub_subscription_iam_member" "tasks_dead_letter_subscriber" {
+resource "google_pubsub_subscription_iam_member" "pubsub_acks_dead_lettered_tasks" {
   subscription = google_pubsub_subscription.tasks_push.name
   role         = "roles/pubsub.subscriber"
   member       = local.pubsub_agent
+}
+
+# A topic stores nothing, so dead-lettered messages need a subscription to be kept.
+# Inspect with: gcloud pubsub subscriptions pull transcode-tasks-dlq-hold --limit 10
+resource "google_pubsub_subscription" "tasks_dead_letter_hold" {
+  name                       = "transcode-tasks-dlq-hold"
+  topic                      = google_pubsub_topic.tasks_dead_letter.id
+  message_retention_duration = "604800s" # 7 days, the maximum
+  expiration_policy {
+    ttl = "" # never expire, even when nobody pulls
+  }
 }

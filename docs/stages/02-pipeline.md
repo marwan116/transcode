@@ -118,6 +118,7 @@ The evals call these. Each service takes its store and publisher as arguments, s
 | IAM | `transcode-push` | adds `run.invoker` on the finalizer |
 | Topic | `finalize-jobs`, `finalize-jobs-dlq` | |
 | Subscription | `finalize-jobs-push` | OIDC, ack deadline 600 s, 5 attempts |
+| Subscriptions | `transcode-tasks-dlq-hold`, `finalize-jobs-dlq-hold` | pull; keep dead-lettered messages 7 days |
 | Eventarc trigger | `transcode-uploads` | `google.cloud.storage.object.v1.finalized` on the raw bucket → splitter `/upload` |
 | Cloud Run | `transcode-splitter` | 2 vCPU, 4 GiB, concurrency 1, 600 s |
 | Cloud Run | `transcode-finalizer` | 2 vCPU, 2 GiB, concurrency 1, 600 s |
