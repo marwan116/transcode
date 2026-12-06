@@ -2,8 +2,8 @@
 project_id = "your-learning-project-id"
 region     = "us-central1"
 
-# Empty until the worker image exists (see the stage 1 runbook).
-worker_image = ""
+# Leave empty: make deploy passes the built image.
+image = ""
 
 # Set to enable the monthly budget alert.
 billing_account_id = ""

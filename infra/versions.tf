@@ -1,4 +1,4 @@
-# Stage 1 (MVP): worker on Cloud Run, fed by Pub/Sub push. See docs/stages/01-mvp.md.
+# Transcode stack: splitter, worker and finalizer on Cloud Run. See infra/SPEC.md.
 #
 # State is local and gitignored (terraform.tfstate). That is fine for a throwaway
 # project; move to a GCS backend if you want to learn about remote state.
