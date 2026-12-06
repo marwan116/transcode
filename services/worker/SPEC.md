@@ -45,10 +45,10 @@ The finalize message is sent at least once: two workers that finish together can
 | `worker.transcode` | ffmpeg command for one segment and one preset |
 | `adapters.store`, `adapters.pubsub` | object store and publisher, shared with the other services (see `libs/adapters/SPEC.md`) |
 
-`create_app(store, publisher, finalize_topic)`. Arguments left out come from `WORK_BUCKET`, `FINALIZE_TOPIC` (full topic path) and a Pub/Sub publisher. The Stage 1 deployment doesn't set `FINALIZE_TOPIC`, so this version needs the Stage 2 infrastructure.
+`create_app(store, publisher, finalize_topic)`. Arguments left out come from `WORK_BUCKET`, `FINALIZE_TOPIC` (full topic path) and a Pub/Sub publisher.
 
 ## Evals
 
 - L2 `evals/test_renditions.py`: each preset's output matches its size, codec and duration.
 - `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`. Fan-in: only the task that completes the set publishes `FinalizeJob`; `done.json` stops it; a failed publish returns `500`; a job without a manifest skips the check.
-- `evals/test_mvp_cloud.py` (`make verify`): every rendition segment of a published job matches its preset on a deployed stack.
+- `evals/test_mvp_cloud.py` (`make verify`): every rendition segment of a job matches its preset on a deployed stack.

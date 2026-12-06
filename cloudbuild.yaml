@@ -1,10 +1,10 @@
-# Builds the worker image in Cloud Build, so no local Docker daemon is needed.
+# Builds the shared app image in Cloud Build, so no local Docker daemon is needed.
 # Usage (from the repo root):
-#   gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/transcode/worker:TAG .
+#   gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/transcode/app:TAG .
 substitutions:
   _IMAGE: ""
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "services/worker/Dockerfile", "-t", "${_IMAGE}", "."]
+    args: ["build", "-f", "Dockerfile", "-t", "${_IMAGE}", "."]
 images:
   - "${_IMAGE}"
