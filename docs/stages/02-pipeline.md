@@ -1,6 +1,6 @@
 # Stage 2: Pipeline (upload in, one MP4 per rendition out)
 
-Status: services built and local evals passing; infrastructure next. This doc is the spec for Stage 2 until it's deployed. Each component's `SPEC.md` is updated in the same commit as the code that makes it true.
+Status: services, infrastructure and image built; local evals and `terraform validate` pass. Deploy and the cloud gate are next. This doc is the spec for Stage 2 until it's deployed. Each component's `SPEC.md` is updated in the same commit as the code that makes it true.
 
 ## Goal
 
@@ -30,9 +30,9 @@ Pub/Sub transcode-tasks ──push──►            Pub/Sub transcode-tasks �
 - Worker: fan-in after each output.
 - Finalizer service: `finalize-jobs` push → `POST /finalize`.
 - Raw bucket, `finalize-jobs` topic and its dead-letter topic, Eventarc trigger, IAM.
-- One image for all three services.
+- One image for all three services (root `Dockerfile`).
 - Terraform moves from `infra/mvp/` to `infra/`, one file per component.
-- `make upload`, and `make verify` covering the new cloud eval.
+- `make upload` (`scripts/upload.py`) replaces `make publish` and `scripts/mvp_publish.py`; `make verify` runs both cloud evals.
 
 ## Out of scope
 
@@ -101,7 +101,7 @@ The evals call these. Each service takes its store and publisher as arguments, s
 1. **At-least-once finalize, with an idempotent finalizer.** A create-only claim (`if_generation_match=0`) would send the message exactly once. But a worker killed between claiming and publishing would leave the job unfinished forever: the redelivered task would find the claim and skip. Duplicates cost one extra concat, and a lost message costs the whole job, so this stage accepts duplicates.
 2. **Fan-in by listing objects.** No counter to keep in sync. A list costs one Class A operation per finished task. Stage 3 replaces it with a Firestore counter.
 3. **Raw uploads get their own bucket.** Eventarc can only filter Cloud Storage events by bucket. A separate bucket keeps the splitter's own writes from triggering it.
-4. **One image, three commands.** Each Cloud Run service sets its own `uvicorn` command. One build per deploy, and every service runs the same ffmpeg.
+4. **One image, `APP` picks the service.** Each Cloud Run service sets `APP=splitter|worker|finalizer`, and the image runs `uvicorn ${APP}.app:create_app`. One build per deploy, and every service runs the same ffmpeg. An env var rather than a container command, so the placeholder image still starts on the first apply.
 5. **One Terraform stack that grows.** `infra/` with one file per component (`apis.tf`, `storage.tf`, `worker.tf`, `splitter.tf`, `finalizer.tf`, `budget.tf`). One plan and one teardown. This replaces Stage 1's "one stack per stage" decision.
 
 ## Infrastructure added
@@ -145,17 +145,17 @@ The gate is met when the local evals pass and `make verify` passes on a deployed
 
 ## Runbook
 
-The Stage 1 state file is in `infra/mvp/`, and the stack is moving to `infra/`. Tear Stage 1 down before the move, so no state has to be migrated.
+Run from the repo root. Stage 1 is torn down, and its local state is gone, so this is a fresh apply. `infra/terraform.tfvars` carries over from Stage 1 (with `image` in place of `worker_image`).
 
 ```bash
-make teardown                  # 0. once, from the Stage 1 layout
 make test                      # 1. local evals
-make infra-init infra-plan     # 2. read the plan
-make infra-apply               # 3. placeholder image
-make deploy                    # 4. build the app image, point all three services at it
-make upload                    # 5. uploads the fixture to raw/{job}/source.mp4; prints the job ID
-make verify JOB=…              # 6. waits for done.json, then checks each MP4
-make teardown                  # 7. when done
+make infra-init                # 2. providers (the stack moved to infra/)
+make infra-plan                # 3. read the plan
+make infra-apply               # 4. placeholder image on all three services
+make deploy                    # 5. build the app image, point all three services at it
+make upload                    # 6. uploads the fixture to raw/{job}/source.mp4; prints the job ID
+make verify JOB=…              # 7. waits for done.json, then checks each MP4 (and each segment)
+make teardown                  # 8. when done
 ```
 
 ## Risks

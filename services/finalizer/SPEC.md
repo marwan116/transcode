@@ -1,6 +1,6 @@
 # Finalizer
 
-Joins each rendition's segments into one MP4 and marks the job done. Two modules: the join logic, and an HTTP app that receives `FinalizeJob`. The app isn't deployed yet.
+Joins each rendition's segments into one MP4 and marks the job done. Two modules: the join logic, and an HTTP app that receives `FinalizeJob`. Deployed as `transcode-finalizer` (see `infra/SPEC.md`).
 
 ## `finalizer.app`: `POST /finalize`
 

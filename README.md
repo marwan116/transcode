@@ -4,7 +4,7 @@ Async video transcoding service on Google Cloud, built spec-first. An ephemeral 
 
 - Target architecture, what the stages build toward: [docs/stages/target/architecture.md](docs/stages/target/architecture.md)
 - Eval plan and status: [docs/stages/target/evals.md](docs/stages/target/evals.md)
-- Component specs: `services/*/SPEC.md`, shared contracts in `libs/contracts/SPEC.md`, infrastructure in `infra/mvp/SPEC.md`
+- Component specs: `services/*/SPEC.md`, shared contracts in `libs/contracts/SPEC.md`, shared I/O in `libs/adapters/SPEC.md`, infrastructure in `infra/SPEC.md`
 
 ## Layout
 

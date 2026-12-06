@@ -681,7 +681,7 @@ def terraform_validate() -> str:
     env = {**os.environ, "PATH": f"{Path.home() / '.local/bin'}:{os.environ.get('PATH', '')}"}
     try:
         result = subprocess.run(
-            ["terraform", f"-chdir={ROOT / 'infra/mvp'}", "validate", "-json"],
+            ["terraform", f"-chdir={ROOT / 'infra'}", "validate", "-json"],
             capture_output=True, text=True, timeout=120, env=env,
         )
         data = json.loads(result.stdout)
@@ -691,8 +691,8 @@ def terraform_validate() -> str:
 
 
 def terraform_inventory() -> list[tuple[str, str, str]]:
-    """List the resources and data sources declared in infra/mvp/main.tf."""
-    text = (ROOT / "infra/mvp/main.tf").read_text()
+    """List the resources and data sources declared in infra/*.tf."""
+    text = "".join(p.read_text() for p in sorted((ROOT / "infra").glob("*.tf")))
     return re.findall(r'^(resource|data) "([^"]+)" "([^"]+)"', text, re.M)
 
 
@@ -713,7 +713,7 @@ def stage1_page(urls: dict, overview_url: str, rows: list[dict]) -> str:
                   "Each step is one make target.")
         + '<h2 class="sub">Infrastructure as code</h2>'
         + f'<p>{chip("implemented")} <code>terraform validate</code>: {chip("passed" if validate == "valid" else "failed" if validate == "invalid" else "skipped")} '
-        + f'{len(inventory)} resources and data sources in <code>infra/mvp/main.tf</code>. Plan and apply need your project.</p>'
+        + f'{len(inventory)} resources and data sources in <code>infra/*.tf</code> (the current stack, which grew in Stage 2). Plan and apply need your project.</p>'
         + f"<table><thead><tr><th>Kind</th><th>Type</th><th>Name</th></tr></thead><tbody>{inv_rows}</tbody></table>"
         + '<h2 class="sub">Interfaces</h2>'
         + card_list([
@@ -778,8 +778,8 @@ PIPE_LABEL_AT = {
 }
 
 PIPE_RUNBOOK = [
-    ("make teardown", "Once: Stage 1 layout"),
     ("make test", "Local evals"),
+    ("make infra-init", "Providers, new path"),
     ("make infra-plan", "Read the plan"),
     ("make infra-apply", "Placeholder image"),
     ("make deploy", "One image, three services"),
@@ -879,7 +879,7 @@ def stage2_page(urls: dict, overview_url: str) -> str:
         ("Cloud: upload → one MP4 per rendition at source length and preset size", c("test_pipeline_cloud.py"), chip("planned")),
     ])
     body = (
-        f'<p>{chip("design")} The splitter and finalizer become Cloud Run services. An upload starts the job, '
+        f'<p>{chip("code done")} {chip("deploy pending")} The splitter and finalizer become Cloud Run services. An upload starts the job, '
         "and the worker that finishes the last task starts the finalizer. Highlighted boxes and arrows are new.</p>"
         + _figure(stage2_map(), "Stage 2. The publish script is gone: Eventarc starts the splitter, and the last "
                   "worker sends FinalizeJob. There's no database yet, so the job's state is in object names.")
@@ -890,8 +890,8 @@ def stage2_page(urls: dict, overview_url: str) -> str:
         + '<h2 class="sub">Decisions</h2>' + decisions
         + '<h2 class="sub">Infrastructure added</h2>' + resources
         + '<h2 class="sub">Runbook</h2>'
-        + _figure(runbook_map(PIPE_RUNBOOK, "Stage 2 runbook"), "Tear Stage 1 down once first: its state lives in "
-                  "infra/mvp/, and the stack moves to infra/.")
+        + _figure(runbook_map(PIPE_RUNBOOK, "Stage 2 runbook"), "A fresh apply: Stage 1 is torn down, and the stack "
+                  "now lives in infra/, one file per component.")
         + '<h2 class="sub">Evals (gate)</h2>' + evals
         + "<p>Out of scope: Firestore, job status and progress, API, gateway, UI, a separate outputs bucket, signed URLs.</p>"
     )
@@ -911,7 +911,7 @@ def roadmap_html() -> str:
     stages = [
         ("0. Local", "Transcode logic, splitter, finalizer and a local runner", "done"),
         ("1. MVP", "Worker on Cloud Run, fed by Pub/Sub push, with Terraform", "done"),
-        ("2. Pipeline", "Splitter on Eventarc, finalizer, outputs in GCS", "design"),
+        ("2. Pipeline", "Splitter on Eventarc, finalizer, outputs in GCS", "code done"),
         ("3. Jobs", "API and Firestore state, progress counter", "planned"),
         ("4. Public", "Gateway with Firebase auth, UI, per-user limits", "planned"),
         ("5. Scale", "Load tests and failure injection", "planned"),

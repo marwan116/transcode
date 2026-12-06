@@ -37,7 +37,7 @@ AWAITING_UPLOAD ──► SPLITTING ──► TRANSCODING ──► FINALIZING �
 
 All bodies are UTF-8 JSON, with keys sorted.
 
-**`TranscodeTask`**: one segment to transcode at one rendition. Published by the splitter app (and by `scripts/mvp_publish.py`), consumed by the worker.
+**`TranscodeTask`**: one segment to transcode at one rendition. Published by the splitter, consumed by the worker.
 
 ```json
 {"job_id": "j_01", "rendition": "720p", "segment_index": 3}

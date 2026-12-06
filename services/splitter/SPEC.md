@@ -1,6 +1,6 @@
 # Splitter
 
-Cuts an uploaded source into segments and fans out one task per (rendition, segment). Two modules: the split logic, and an HTTP app that receives upload events. The app isn't deployed yet.
+Cuts an uploaded source into segments and fans out one task per (rendition, segment). Two modules: the split logic, and an HTTP app that receives upload events. Deployed as `transcode-splitter` (see `infra/SPEC.md`).
 
 ## `splitter.app`: `POST /upload`
 
@@ -23,7 +23,7 @@ The manifest exists before the first task is published, since workers read it. A
 1. Runs ffmpeg's segment muxer with stream copy (`-c copy`), so nothing is re-encoded.
 2. Writes `out_dir/00000.ts`, `00001.ts`, … with timestamps reset per segment, and returns them in order.
 
-Also used by the local runner (`scripts/run_local.py`) and the Stage 1 publish script (`scripts/mvp_publish.py`).
+Also used by the local runner (`scripts/run_local.py`).
 
 ## Limits
 

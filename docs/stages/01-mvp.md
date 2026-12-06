@@ -1,5 +1,7 @@
 # Stage 1: MVP (worker on Cloud Run, fed by Pub/Sub)
 
+Status: done (gate passed 2026-12-05). This page records Stage 1 as it was built. Stage 2 moved the stack from `infra/mvp/` to `infra/`, replaced `scripts/mvp_publish.py` and `make publish` with the splitter service and `make upload`, and replaced the worker image with a shared one. The current runbook is in [02-pipeline.md](02-pipeline.md).
+
 ## Goal
 
 Prove the core loop on Google Cloud: a task published to Pub/Sub reaches a Cloud Run worker, which writes a correct segment to Cloud Storage. No splitter, API, gateway, UI, or Firestore yet. A script plays the splitter's role.
