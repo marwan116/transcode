@@ -98,6 +98,15 @@ resource "google_project_iam_member" "gcs_publishes_events" {
   member  = "serviceAccount:${data.google_storage_project_service_account.gcs.email_address}"
 }
 
+# Enabling the Eventarc API returns before its service agent's permissions have
+# propagated, and a trigger created in that window fails. Wait once after enabling.
+resource "time_sleep" "eventarc_agent_ready" {
+  create_duration = "90s"
+  triggers = {
+    api = google_project_service.apis["eventarc.googleapis.com"].id
+  }
+}
+
 resource "google_eventarc_trigger" "uploads" {
   name            = "transcode-uploads"
   location        = var.region
@@ -124,5 +133,6 @@ resource "google_eventarc_trigger" "uploads" {
   depends_on = [
     google_project_iam_member.gcs_publishes_events,
     google_project_iam_member.eventarc_receives_events,
+    time_sleep.eventarc_agent_ready,
   ]
 }

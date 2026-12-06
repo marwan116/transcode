@@ -4,11 +4,11 @@ Terraform stack for the pipeline: an upload to the raw bucket starts the splitte
 
 | File | Holds |
 |---|---|
-| `versions.tf` | provider and Terraform versions |
+| `versions.tf` | provider (`google`, `time`) and Terraform versions |
 | `variables.tf`, `outputs.tf` | inputs and outputs |
 | `apis.tf` | APIs, the image local, Google service agents, the shared push identity |
 | `storage.tf` | Artifact Registry, raw and work buckets |
-| `splitter.tf` | splitter service, its identity, the Eventarc trigger and its IAM |
+| `splitter.tf` | splitter service, its identity, the Eventarc trigger, its IAM and the wait before it |
 | `worker.tf` | worker service, tasks topic, its dead-letter topic and push subscription |
 | `finalizer.tf` | finalizer service, finalize topic, its dead-letter topic and push subscription |
 | `budget.tf` | optional budget alert |
@@ -25,6 +25,7 @@ Terraform stack for the pipeline: an upload to the raw bucket starts the splitte
 | Cloud Run | `transcode-worker` | `APP=worker`. 2 vCPU, 2 GiB, concurrency 1, 600 s, 0 to `max_worker_instances`. |
 | Cloud Run | `transcode-finalizer` | `APP=finalizer`. 2 vCPU, 2 GiB, concurrency 1, 600 s, 0 to `max_finalizer_instances`. |
 | Eventarc trigger | `transcode-uploads` | `google.cloud.storage.object.v1.finalized` on the raw bucket → splitter `/upload`. In `var.region`, the bucket's location. |
+| Wait | `time_sleep.eventarc_agent_ready` | 90 s after the Eventarc API is enabled, before the trigger is created. |
 | Topic | `transcode-tasks` | `TranscodeTask`, published by the splitter. |
 | Topic | `transcode-tasks-dlq` | Tasks that failed `max_delivery_attempts` times. |
 | Subscription | `transcode-tasks-push` | → worker `/tasks`, OIDC, ack deadline 600 s. |
@@ -122,7 +123,7 @@ Set these in `terraform.tfvars`, which is gitignored. `terraform.tfvars.example`
 | Symptom | Likely cause | Check |
 |---|---|---|
 | `403` on a plan or apply | API not yet enabled or still propagating, or a missing role | `gcloud services list --enabled`; retry after a few minutes |
-| Trigger creation fails: "Permission denied while using the Eventarc Service Agent" | Eventarc API just enabled; its service agent's permissions are still propagating | Wait a few minutes, then plan and apply again (only the trigger is left) |
+| Trigger creation fails: "Permission denied while using the Eventarc Service Agent" | Eventarc API just enabled, and its service agent's permissions took longer than the 90 s wait to propagate | Wait a few minutes, then plan and apply again (only the trigger is left) |
 | Trigger creation fails on publishing | Cloud Storage agent can't publish yet (IAM propagation) | Retry the apply |
 | Upload, but no segments | Trigger not firing, or splitter rejects the call | Splitter logs; `gcloud eventarc triggers describe transcode-uploads --location REGION` |
 | Pushes return `403` | OIDC audience mismatch or invoker missing | Subscription `oidc_token.audience` equals the service URI |
@@ -145,3 +146,4 @@ Idle: near zero. Every service scales to zero, and both buckets expire objects a
 8. **Raw uploads in their own bucket.** Eventarc filters Cloud Storage events by bucket only. A shared bucket would trigger the splitter on its own writes.
 9. **`objectUser` on the work bucket, not `objectAdmin`.** The services get, list and create objects, and an upload over an existing key also needs delete. `objectUser` covers all four. `objectAdmin` adds object IAM and retention overrides, which nothing uses; uniform bucket-level access rules out object IAM anyway. `objectCreator` plus `objectViewer` is too little: a redelivered task's re-upload would fail without delete.
 10. **A pull subscription on each dead-letter topic.** A topic keeps no messages, so without one, dead-lettered messages would be dropped.
+11. **Wait 90 s before creating the trigger.** Enabling the Eventarc API returns before its service agent can act, so a trigger created right away fails. A fixed wait keeps a fresh apply to one run. It costs 90 s on every fresh apply, overlapped with creating the other resources. Moving APIs into a separate bootstrap stack would remove the race, at the cost of a second stack.
