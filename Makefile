@@ -18,8 +18,8 @@ test:            ## Run the local evals (no GCP needed)
 infra-init:      ## Download providers
 	$(TF) init
 
-infra-plan:      ## Show what would change (needs gcloud auth and PROJECT)
-	$(TF) plan $(TF_VARS) -var worker_image=$(IMAGE)
+infra-plan:      ## Show what would change (needs gcloud auth and PROJECT). Uses the same variables as infra-apply.
+	$(TF) plan $(TF_VARS)
 
 infra-apply:     ## First apply: creates the registry, bucket and topics. The worker uses a placeholder image.
 	$(TF) apply $(TF_VARS)
