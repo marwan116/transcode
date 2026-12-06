@@ -8,12 +8,13 @@ RUN apt-get update \
  && useradd --create-home --uid 1000 app
 
 WORKDIR /app
-RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn>=0.30" "google-cloud-storage>=2.18"
+RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn>=0.30" "google-cloud-storage>=2.18" "google-cloud-pubsub>=2.21"
 
 COPY libs/contracts/src ./libs/contracts/src
+COPY libs/adapters/src ./libs/adapters/src
 COPY services/worker/src ./services/worker/src
 
-ENV PYTHONPATH=/app/libs/contracts/src:/app/services/worker/src \
+ENV PYTHONPATH=/app/libs/contracts/src:/app/libs/adapters/src:/app/services/worker/src \
     PYTHONUNBUFFERED=1
 USER app
 EXPOSE 8080

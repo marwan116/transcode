@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from google.cloud import storage
 
-from contracts.paths import rendition_segment_key, segment_key
+from contracts.paths import rendition_segment_key
 from contracts.presets import RENDITIONS
 from evals.probe import probe
 

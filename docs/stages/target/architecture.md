@@ -52,6 +52,7 @@ Built on Cloud Run and Pub/Sub. Scales to zero, so an idle project costs close t
 | Worker | Cloud Run `transcode-worker` | no, Pub/Sub only | [services/worker/SPEC.md](../../../services/worker/SPEC.md) |
 | Finalizer | Cloud Run `transcode-finalizer` | no, Pub/Sub only | [services/finalizer/SPEC.md](../../../services/finalizer/SPEC.md) |
 | Contracts | library | n/a | [libs/contracts/SPEC.md](../../../libs/contracts/SPEC.md) |
+| Adapters | library | n/a | [libs/adapters/SPEC.md](../../../libs/adapters/SPEC.md) |
 
 ## Decisions
 
