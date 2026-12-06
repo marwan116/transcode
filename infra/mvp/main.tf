@@ -7,6 +7,7 @@ locals {
   worker_image = var.worker_image != "" ? var.worker_image : "us-docker.pkg.dev/cloudrun/container/hello"
 
   apis = [
+    "cloudresourcemanager.googleapis.com", # the provider reads project metadata through it; see bootstrap in the runbook
     "run.googleapis.com",
     "pubsub.googleapis.com",
     "artifactregistry.googleapis.com",

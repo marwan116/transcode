@@ -12,7 +12,7 @@ Out: everything else. The splitter and finalizer run only in the local runner.
 
 | Resource | Name | Purpose |
 |---|---|---|
-| APIs (`google_project_service`) | run, pubsub, artifactregistry, cloudbuild, storage, iam, billingbudgets | Must be enabled before the resources that use them. Not disabled on destroy. |
+| APIs (`google_project_service`) | cloudresourcemanager, run, pubsub, artifactregistry, cloudbuild, storage, iam, billingbudgets | Must be enabled before the resources that use them. Not disabled on destroy. |
 | Artifact Registry | `transcode` (Docker, `var.region`) | Holds the worker image. |
 | Bucket | `{project}-transcode-work` | Segments and outputs. Uniform access. Objects expire after 7 days. `force_destroy` so teardown works with data present. |
 | Service account | `transcode-worker` | Runs the worker. Can read and write objects in the work bucket. |

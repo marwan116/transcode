@@ -44,6 +44,7 @@ Run from the repo root. You need a GCP project with billing linked, and `gcloud 
 ```bash
 export PROJECT=your-project-id
 gcloud config set project $PROJECT
+gcloud services enable cloudresourcemanager.googleapis.com         # bootstrap, once per project: Terraform needs it to read the project
 cp infra/mvp/terraform.tfvars.example infra/mvp/terraform.tfvars   # set project_id
 
 make test          # 1. local evals must pass before any cloud spend
