@@ -1,61 +1,34 @@
 # Adapters
 
-I/O shared by the services: object storage, Pub/Sub, job state and signed storage access. Each has a real implementation for Cloud Run and a local one for the evals, so a service's `create_app` takes them as arguments.
+The services' connection to the outside world: object storage, Pub/Sub, the job database and URL signing. Each comes as a small interface with two implementations, a real one for Cloud Run and an in-memory one for tests. Services take them as arguments, so all their logic runs in the local evals.
 
-## `adapters.store`
+## Object store (`adapters.store`)
 
-`ObjectStore` protocol, by key:
+Download, upload, check, list, and read or write small text files, by key. `GcsStore` maps keys to objects in one bucket. `LocalStore` maps them to files under a directory. A missing key raises `ObjectMissing`.
 
-| Method | Does |
-|---|---|
-| `download(key, dst)` | copy the object to a local file |
-| `upload(src, key)` | write a local file to the key |
-| `exists(key)` | `True` if the object exists |
-| `list(prefix)` | every key that starts with `prefix`, sorted |
-| `read_text(key)`, `write_text(key, text)` | small text objects such as the manifest and markers |
+## Publisher (`adapters.pubsub`)
 
-A missing key raises `ObjectMissing` from `download` and `read_text`.
+`publish(topic, data)` returns once Pub/Sub has accepted the message, and raises otherwise, so a caller never assumes a send that didn't happen. `decode_push` unwraps a Pub/Sub push request. `PubSubPublisher` is the real one; `MemoryPublisher` records messages for tests.
 
-- `LocalStore(root)`: keys are paths under `root`. Used by the evals.
-- `GcsStore(bucket_name)`: keys are object names in one bucket. Credentials come from the Cloud Run service account. Cloud Storage lists are strongly consistent, so `list` sees every upload that finished before the call.
+## Job store (`adapters.jobs`)
 
-## `adapters.pubsub`
+The only way a service touches job state.
 
-- `decode_push(envelope)`: returns the message data of a Pub/Sub push body as text, or raises `BadPush`.
-- `Publisher` protocol: `publish(topic, data)` returns once Pub/Sub has accepted the message and raises otherwise.
-- `MemoryPublisher`: records `messages` as `(topic, data)`. Used by the evals.
-- `PubSubPublisher`: `topic` is the full path, `projects/{project}/topics/{name}`. Waits up to 60 s per message.
+- `create`: a new job at `AWAITING_UPLOAD`.
+- `get`: the job, or `None`.
+- `advance`: move the job forward and set fields. A step the job has already taken changes nothing, and so does any move once the job is finished. Skipping a step is an error.
+- `record_task`: count a task the first time its ID is seen, and return the job.
 
-## `adapters.jobs`
+`FirestoreJobStore` keeps one document per job, and one per counted task under it. Each `advance` and `record_task` is a single transaction, so concurrent workers never lose or double a count. `MemoryJobStore` is for tests.
 
-`JobStore` protocol, by job ID:
+## Signer (`adapters.signing`)
 
-| Method | Does |
-|---|---|
-| `create(job_id)` | a new job at `AWAITING_UPLOAD`; `JobExists` if the ID is taken |
-| `get(job_id)` | the `Job`, or `None` |
-| `advance(job_id, status, *, tasks_total, outputs, error)` | moves the job and sets the given fields; returns `False` and changes nothing if the job is terminal or has reached `status`; `ValueError` on a skipped step; `JobMissing` if there's no job |
-| `record_task(job_id, task_id)` | adds 1 to `tasks_done` the first time a task ID is seen, and returns the job; `JobMissing` if there's no job |
+Issues a signed upload policy for one exact key in the raw bucket, with size and content-type limits, and signed download URLs for the work bucket. A signed request acts with the signer's permissions. `GcsSigner` signs through IAM as the service's own account, since Cloud Run has no key file. `FakeSigner` is for tests.
 
-- `MemoryJobStore`: a dict. Used by the evals.
-- `FirestoreJobStore(database)`: `jobs/{job_id}` holds `Job.to_dict()`, and `jobs/{job_id}/tasks/{task_id}` marks a counted task. `advance` and `record_task` are each one transaction, retried up to 10 times on contention.
+## Startup
 
-## `adapters.signing`
+`required_env` reads a required setting, so a misconfigured service fails at startup rather than on its first request.
 
-`Signer` protocol:
+## Tests
 
-- `upload_policy(key, *, max_bytes, content_type_prefix, ttl)`: a V4 POST policy, `UploadPolicy(url, fields, expires_at)`, for exactly `key` in the raw bucket, 1 byte to `max_bytes`, with a `Content-Type` starting with the prefix.
-- `download_url(key, *, ttl)`: a V4 signed GET URL for `key` in the work bucket.
-
-A signed request acts with the signer's permissions.
-
-- `FakeSigner`: records each policy request in `policies` and returns predictable URLs. Used by the evals.
-- `GcsSigner(raw_bucket, work_bucket)`: signs as the ambient service account through the IAM `signBlob` API (no key file), so that account needs `iam.serviceAccountTokenCreator` on itself.
-
-## `adapters.env`
-
-`required_env(name)`: the variable's value, or `RuntimeError` so a service fails at startup instead of on its first request.
-
-## Evals
-
-`evals/test_jobs_store.py` checks the `JobStore` contract on `MemoryJobStore`. The service evals (`evals/test_*_app.py`) run every `LocalStore`, `MemoryPublisher`, `MemoryJobStore` and `FakeSigner` path. `GcsStore`, `PubSubPublisher`, `FirestoreJobStore` and `GcsSigner` run only in the cloud evals.
+`evals/test_jobs_store.py` checks the job-store rules. The service evals cover the in-memory implementations. The real ones run only against a deployed stack.

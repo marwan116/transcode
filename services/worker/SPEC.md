@@ -1,55 +1,39 @@
-# Worker service
+# Worker
 
-Cloud Run service `transcode-worker`. Transcodes one source segment to one rendition, then records the task on its job and checks whether the job is complete. A repeated delivery re-runs the task, overwrites the same output key, and is counted once.
+Does the heavy lifting: transcodes one segment to one rendition per request. The worker whose task completes a job also hands the job to the finalizer.
 
-## Trigger
+## Responsibilities
 
-Pub/Sub push subscription `transcode-tasks-push` → `POST /tasks`. The body is a `TranscodeTask` in the Pub/Sub envelope.
+- Transcode one source segment to one rendition preset and store the result.
+- Count the task against its job exactly once.
+- When the count reaches the job's total, publish `FinalizeJob`.
 
-## Input and output
+It runs many copies in parallel, one task per instance, and knows nothing about the job beyond its own task and the job's count.
 
-- Reads `{job_id}/segments/{index:05d}.ts` from the bucket named by `WORK_BUCKET`.
-- Writes `{job_id}/{rendition}/{index:05d}.ts` to the same bucket (MPEG-TS, H.264, AAC).
+## Interface
 
-## Behaviour
+`POST /tasks` receives a `TranscodeTask` in a Pub/Sub push envelope from `transcode-tasks`. A `2xx` acks the message; a `5xx` makes Pub/Sub retry it, and after repeated failures the message moves to the dead-letter topic.
 
-1. Decode the envelope and the task, and look up the rendition. A malformed body or unknown rendition returns `200` and is dropped with a log line. A `200` acks the message, so it never reaches the dead-letter topic.
-2. Download the source segment. If it's missing, return `200`: a retry can't fix it.
-3. Transcode with `worker.transcode.transcode_segment` (scale and pad to the preset frame, libx264 `veryfast`, AAC).
-4. Upload the output.
-5. Fan-in. `JobStore.record_task(job_id, task_id)` counts the task once (`task_id` = `{rendition}-{index:05d}`) and returns the job. No job document: return `204`. If `tasks_done` has reached `tasks_total` and `{job_id}/final/done.json` doesn't exist, publish `FinalizeJob` to `FINALIZE_TOPIC`. Return `204`.
+## Behavior
 
-The finalize message is sent at least once: a redelivered last task publishes again until `done.json` exists. The finalizer skips a finished job.
+1. Read the task. Drop a malformed task, or one for an unknown rendition, with `200`.
+2. Download the segment. If it's missing, drop the task with `200`: a retry can't bring it back.
+3. Transcode it (H.264 and AAC at the preset's size and bitrates) and upload the output.
+4. Record the task on the job. If this brings `tasks_done` to `tasks_total`, and the job isn't already finalized, publish `FinalizeJob`.
 
-## Retry and failure
+## Guarantees
 
-| Case | Result |
-|---|---|
-| ffmpeg fails or runs past 480 s | Return `500`. Pub/Sub retries with backoff. After 5 attempts, the dead-letter topic receives the task. |
-| Input segment missing | Return `200`, log an error. |
-| Instance killed mid-task | No response. Pub/Sub redelivers and the task runs from scratch. |
-| Duplicate delivery | The task runs again and overwrites the same output key. It is not counted again. |
-| `FinalizeJob` publish fails | Return `500`. The redelivered task counts nothing new, and publishes again. |
-| Firestore error | Return `500` for retry. |
+- A redelivered task redoes the transcode and overwrites the same output, but is counted only once.
+- `FinalizeJob` is sent at least once. If the publish fails, the worker returns `500`, and the redelivered task publishes again without counting again. The finalizer tolerates duplicates.
+- ffmpeg gets 480 s per task, inside Pub/Sub's 600 s push deadline. A slower task fails and is retried.
 
-## Constraints
+## Failure handling
 
-- ffmpeg runs under a 480 s timeout per task, inside the 600 s push deadline.
-- The worker processes untrusted media. The image runs as a non-root user with no secrets beyond its service account.
-- One task per instance (`concurrency=1`), because ffmpeg uses the cores. 2 vCPU, 2 GiB.
+ffmpeg and storage or Firestore errors return `500` for a retry. A worker killed mid-task never replies, and Pub/Sub redelivers the task.
 
-## Code
+## Code and tests
 
-| Module | Does |
-|---|---|
-| `worker.app` | FastAPI app, `POST /tasks`, maps outcomes to status codes |
-| `worker.transcode` | ffmpeg command for one segment and one preset |
-| `adapters.store`, `adapters.pubsub`, `adapters.jobs` | object store, publisher and job store, shared with the other services (see `libs/adapters/SPEC.md`) |
-
-`create_app(store, publisher, finalize_topic, jobs)`. Arguments left out come from `WORK_BUCKET`, `FINALIZE_TOPIC` (full topic path), `FIRESTORE_DATABASE` and a Pub/Sub publisher.
-
-## Evals
-
-- L2 `evals/test_renditions.py`: each preset's output matches its size, codec and duration.
-- `evals/test_worker_app.py`: valid task writes the right output; malformed body, unknown rendition and missing segment are acked; ffmpeg failure returns `500`. Fan-in: the task that reaches the total publishes `FinalizeJob`; one that leaves work publishes nothing; a redelivered task counts once; `done.json` stops a republish; a failed publish returns `500` and the retry publishes; a task for an unknown job skips fan-in.
-- `evals/test_mvp_cloud.py` (`make verify`): every rendition segment of a job matches its preset on a deployed stack.
+- `worker.app`: the HTTP handler. `create_app(store, publisher, finalize_topic, jobs)`. Without arguments it reads `WORK_BUCKET`, `FINALIZE_TOPIC` and `FIRESTORE_DATABASE`.
+- `worker.transcode`: `transcode_segment`, the ffmpeg command, also used by the local runner.
+- Deployed as `transcode-worker` (see `infra/SPEC.md`). The image runs as a non-root user, because it handles untrusted media.
+- Tests: `evals/test_renditions.py`, `evals/test_worker_app.py`, `evals/test_mvp_cloud.py` (deployed).

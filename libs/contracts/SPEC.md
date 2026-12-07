@@ -1,95 +1,56 @@
 # Contracts
 
-Shared by every service. Six parts: rendition presets, job statuses and progress, the job record, Pub/Sub message bodies, the job manifest, and object-storage keys. Changing any of these is a breaking change, so update this spec first.
+The shared vocabulary of the system. Every service imports these definitions, so names, formats and rules can't drift apart. Changing one changes what every service agrees on, so treat it as a breaking change.
 
 ## Rendition presets
 
-| Name | Size | Video bitrate | Audio bitrate |
+Every job produces three renditions:
+
+| Name | Size | Video | Audio |
 |---|---|---|---|
 | `1080p` | 1920×1080 | 5 Mb/s | 128 kb/s |
 | `720p` | 1280×720 | 2.5 Mb/s | 128 kb/s |
 | `480p` | 854×480 | 1 Mb/s | 128 kb/s |
 
-- Sizes are even, so libx264 accepts them.
-- Lookup by name fails loudly on an unknown name.
+Looking up an unknown name is an error.
 
-## Job status
-
-`JobStatus` values: `AWAITING_UPLOAD`, `SPLITTING`, `TRANSCODING`, `FINALIZING`, `DONE`, `FAILED`.
-
-Allowed transitions:
+## Job lifecycle
 
 ```
-AWAITING_UPLOAD ──► SPLITTING ──► TRANSCODING ──► FINALIZING ──► DONE
-       │                │              │               │
-       └────────────────┴──────────────┴───────────────┴──► FAILED
+AWAITING_UPLOAD → SPLITTING → TRANSCODING → FINALIZING → DONE
+        any step before DONE can go to FAILED
 ```
 
-- `DONE` and `FAILED` are terminal.
-- A transition outside this table raises `ValueError`. Services check before they write.
-- `reached(current, target)` is `True` when `current` is `target` or later on the forward path. `FAILED` reaches only itself. The job store treats a request for a reached status as a no-op.
-- Progress updates within `TRANSCODING` don't change status.
+- A job only moves forward one step, or to `FAILED`. `DONE` and `FAILED` are final.
+- Moving to a status the job has already reached is a no-op. That's what makes redelivered events safe (`reached`).
+- Progress is `tasks_done` out of `tasks_total`. `percent` stays at 99 or below until the job is `DONE`, so a job never looks finished early.
 
-## Progress
+## The job record
 
-`percent(tasks_done, tasks_total)` returns an integer in 0–99 while work remains and 0 when `tasks_total` is 0. The API shows 100 only when status is `DONE`, so a job never looks finished early. Services write the status; the API derives `percent` when it responds.
-
-## Job record
-
-`Job` in `contracts.job`: `job_id`, `status`, `created_at`, `updated_at`, `tasks_total` (0 until the splitter sets it), `tasks_done`, `outputs` (`{rendition: work-bucket key}`, set with `DONE`), and `error` (`JobError(code, message)` or `None`). `to_dict` and `from_dict` are its stored form; the job ID is the document name.
-
-- `new_job_id()`: `j-` and 16 hex characters (64 random bits).
-- Error codes: `not_video` (ffmpeg could not split the upload), `source_missing` (the upload event arrived but the object is gone).
+A job has an ID (`j-` and 16 random hex characters), a status, timestamps, its task counts, its outputs once `DONE`, and an error (`not_video` or `source_missing`) if it failed.
 
 ## Messages
 
-All bodies are UTF-8 JSON, with keys sorted.
+Pub/Sub bodies are JSON:
 
-**`TranscodeTask`**: one segment to transcode at one rendition. Published by the splitter, consumed by the worker. `task_id` is `{rendition}-{index:05d}`, stable across redeliveries.
+- `TranscodeTask` `{job_id, rendition, segment_index}`: one unit of work, from the splitter to a worker. Its `task_id` (`{rendition}-{index:05d}`) stays the same across redeliveries, which is how it gets counted once.
+- `FinalizeJob` `{job_id}`: "every task is done", from a worker to the finalizer. It may arrive more than once.
 
-```json
-{"job_id": "j_01", "rendition": "720p", "segment_index": 3}
-```
+## Storage layout
 
-**`FinalizeJob`**: a job whose segments are all transcoded. Published by the worker whose task brings the count to the total, consumed by the finalizer app. It can arrive more than once.
-
-```json
-{"job_id": "j_01"}
-```
-
-## Job manifest
-
-`Manifest(segments, renditions)`, written by the splitter to `{job}/manifest.json` before any task is published. The finalizer reads it. `task_count` is `segments × len(renditions)`.
-
-```json
-{"renditions": ["1080p", "720p", "480p"], "segments": 3}
-```
-
-## Object keys
-
-Relative to a bucket (`RAW_BUCKET` for the source, `WORK_BUCKET` for the rest) or the local runner's work directory.
+The upload lands in the raw bucket at `{job}/source.mp4`; that's the only name that starts a job. Everything else lives in the work bucket under `{job}/`:
 
 ```
-{job}/source.mp4                    upload (raw bucket); the only name that starts a job
-{job}/segments/{index:05d}.ts       source segment (splitter)
-{job}/manifest.json                 job manifest (splitter, before publishing)
-{job}/tasks.published               empty marker: every task was published (splitter, last)
-{job}/{rendition}/{index:05d}.ts    transcoded segment (worker)
-{job}/final/{rendition}.mp4         joined output (finalizer, local runner)
-{job}/final/done.json               {"outputs": {rendition: key}} (finalizer, last)
+segments/{index:05d}.ts       cut from the source
+manifest.json                 segment count and renditions, written before any task
+tasks.published               marker: the job's tasks are all out
+{rendition}/{index:05d}.ts    transcoded segment
+final/{rendition}.mp4         joined output
+final/done.json               marker and output list: the job is finished
 ```
 
-Indices are zero-padded to five digits, so lexical order matches numeric order. `job_from_source_key(name)` returns the job ID for `{job}/source.mp4` and `None` for any other name.
+Indices are zero-padded, so sorting by name sorts by position.
 
-The work bucket deletes objects after 7 days.
+## Code and tests
 
-## Ownership
-
-| Module | Defines |
-|---|---|
-| `contracts.presets` | rendition ladder |
-| `contracts.status` | job statuses, allowed transitions, `reached`, percent |
-| `contracts.job` | job record, job error, job IDs, error codes |
-| `contracts.messages` | message dataclasses and JSON encoding |
-| `contracts.manifest` | job manifest and its JSON encoding |
-| `contracts.paths` | object key functions |
+One module per part: `contracts.presets`, `.status`, `.job`, `.messages`, `.manifest`, `.paths`. Tests: `evals/test_contracts.py`, `evals/test_status.py`.

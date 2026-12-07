@@ -1,35 +1,36 @@
 # Finalizer
 
-Joins each rendition's segments into one MP4 and moves the job through `FINALIZING` to `DONE`. Two modules: the join logic, and an HTTP app that receives `FinalizeJob`. Deployed as `transcode-finalizer` (see `infra/SPEC.md`).
+Finishes a job. Once every segment is transcoded, it joins each rendition's segments into one MP4 and marks the job `DONE`.
 
-## `finalizer.app`: `POST /finalize`
+## Responsibilities
 
-Input: a Pub/Sub push envelope around a `FinalizeJob`. `2xx` acks; `5xx` makes Pub/Sub redeliver.
+- Join the transcoded segments of each rendition, in order, into one MP4.
+- Record the outputs in `done.json`, and on the job when it becomes `DONE`.
 
-1. Decode the job. A malformed body returns `200`. No job document: `200`.
-2. If `{job}/final/done.json` exists, move the job to `DONE` with the outputs in it, and return `200`. `FinalizeJob` can arrive more than once, and this also finishes a job whose last run crashed between `done.json` and the status write.
-3. Status → `FINALIZING`. Read `{job}/manifest.json`. If it's missing, return `200`.
-4. For each rendition, in its own temp directory: download segments `0 … segments-1` in order, join them with `concat_segments`, and upload `{job}/final/{rendition}.mp4`.
-5. Write `done.json` as `{"outputs": {rendition: key}}`, then status → `DONE` with the same outputs, and return `204`.
+## Interface
 
-A missing segment or a failed join returns `500`, and `done.json` is not written. Two concurrent runs write the same keys with the same content.
+`POST /finalize` receives a `FinalizeJob` in a Pub/Sub push envelope from `finalize-jobs`. A `2xx` acks the message; a `5xx` makes Pub/Sub retry it.
 
-`create_app(store, jobs)`. Arguments left out come from `WORK_BUCKET` and `FIRESTORE_DATABASE`.
+## Behavior
 
-## `finalizer.concat`: `concat_segments(segments, dst)`
+1. Drop a malformed message, or one for an unknown job, with `200`.
+2. If `done.json` already exists, the job is finished. Make sure the job says `DONE` with those outputs, and return `200`.
+3. Otherwise, mark the job `FINALIZING`. Read the manifest, then join each rendition's segments by stream copy, without re-encoding, and upload each MP4.
+4. Write `done.json`, then mark the job `DONE` with the outputs, and return `204`.
 
-1. Writes an ffmpeg concat list next to `dst`, in the given order.
-2. Runs the concat demuxer with stream copy, plus `aac_adtstoasc` so the audio fits MP4.
-3. Deletes the list file and returns `dst`.
+## Guarantees
 
-Also used by the local runner (`scripts/run_local.py`).
+- `FinalizeJob` can arrive more than once. `done.json` makes every repeat a no-op.
+- A crash between writing `done.json` and marking the job `DONE` heals itself: the redelivered message finds `done.json` and only marks the job.
+- Two runs at once write the same files with the same content.
 
-## Limits
+## Failure handling
 
-- Segments must share codec settings and have contiguous timestamps. Worker outputs do.
-- Disk use is one rendition's segments plus its MP4 at a time.
+A missing segment or a failed join returns `500`, without writing `done.json`, so Pub/Sub retries.
 
-## Evals
+## Code and tests
 
-- L3 `evals/test_pipeline.py`: the local run yields one MP4 per rendition at source length and preset size.
-- `evals/test_finalizer_app.py`: the MP4 matches the preset size and source length and `done.json` lists it; the job is `DONE` with the same outputs; a repeated job does no work; a repeat after a crash still reaches `DONE`; an unknown job does no work; a missing segment returns `500`; a malformed body is acked.
+- `finalizer.app`: the HTTP handler. `create_app(store, jobs)`. Without arguments it reads `WORK_BUCKET` and `FIRESTORE_DATABASE`.
+- `finalizer.concat`: `concat_segments`, the ffmpeg join, also used by the local runner.
+- Deployed as `transcode-finalizer` (see `infra/SPEC.md`).
+- Tests: `evals/test_pipeline.py`, `evals/test_finalizer_app.py`.

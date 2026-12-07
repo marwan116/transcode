@@ -1,39 +1,38 @@
 # Splitter
 
-Cuts an uploaded source into segments, fans out one task per (rendition, segment), and moves the job from `SPLITTING` to `TRANSCODING`. Two modules: the split logic, and an HTTP app that receives upload events. Deployed as `transcode-splitter` (see `infra/SPEC.md`).
+Turns one uploaded video into the work for a job. It cuts the source into segments, records how much work there is, and hands out one transcode task per segment and rendition.
 
-## `splitter.app`: `POST /upload`
+## Responsibilities
 
-Input: the body Eventarc sends for a Cloud Storage `object.v1.finalized` event, the object's metadata (`bucket`, `name`, …). Status codes drive Eventarc's retries: `2xx` acks, `5xx` redelivers.
+- React to a finished upload of `{job}/source.mp4` in the raw bucket, for a job the API created.
+- Cut the source into segments without re-encoding, and store them in the work bucket.
+- Write the job's manifest and set its task total, then publish its tasks.
+- Move the job to `SPLITTING`, then `TRANSCODING`, or to `FAILED` if the upload can't be used.
 
-1. Take `name` from the body. If it isn't exactly `{job}/source.mp4` (`contracts.paths.job_from_source_key`), return `200`.
-2. If there's no job document for `{job}`, return `200`. Uploads must start at the API.
-3. If `{job}/tasks.published` exists in the work bucket, return `200`: the job was already split.
-4. Status → `SPLITTING`. Download the source from the raw bucket and split it. If the source is gone, status → `FAILED` (`source_missing`); if ffmpeg can't split it, status → `FAILED` (`not_video`). Either way, return `200`.
-5. Upload the segments to `{job}/segments/{index:05d}.ts`.
-6. Write `{job}/manifest.json`: the segment count and every rendition in `contracts.presets.RENDITIONS`.
-7. Status → `TRANSCODING` with `tasks_total` = segments × renditions.
-8. Publish one `TranscodeTask` per (rendition, segment) and wait for each publish to return.
-9. Write `{job}/tasks.published` (empty) and return `204`.
+It doesn't transcode, and it doesn't decide when a job is finished.
 
-The manifest and `tasks_total` exist before the first task is published: the finalizer reads the manifest, and workers count against the total. Any exception returns `500`, and the redelivery starts again from step 2; status changes it has already made are no-ops. Segments and the manifest are rewritten with the same content, and tasks may be published twice, which the worker tolerates.
+## Interface
 
-`create_app(raw, work, publisher, tasks_topic, jobs)`. Arguments left out come from `RAW_BUCKET`, `WORK_BUCKET`, `TASKS_TOPIC` (full topic path), `FIRESTORE_DATABASE` and a Pub/Sub publisher.
+`POST /upload` receives the Cloud Storage "object finalized" event that Eventarc delivers. A `2xx` response tells Eventarc the event is handled; a `5xx` asks for a retry.
 
-## `splitter.split`: `split_source(source, out_dir, segment_seconds=10)`
+## Behavior
 
-1. Runs ffmpeg's segment muxer with stream copy (`-c copy`), so nothing is re-encoded.
-2. Writes `out_dir/00000.ts`, `00001.ts`, … with timestamps reset per segment, and returns them in order.
+1. Ignore the event, with `200`, unless it names `{job}/source.mp4` for a job the API knows, and the job hasn't already been split.
+2. Mark the job `SPLITTING`, download the source, and split it into segments of about 10 seconds.
+3. If the source is gone or isn't a video, mark the job `FAILED` with a reason, and stop with `200`. A retry wouldn't help.
+4. Upload the segments and the manifest, then mark the job `TRANSCODING` with its task total.
+5. Publish every task, then write the `tasks.published` marker and return `204`.
 
-Also used by the local runner (`scripts/run_local.py`).
+The manifest and the total come before the first task, because workers count against the total and the finalizer reads the manifest.
 
-## Limits
+## Guarantees
 
-- Cuts land on the first keyframe at or after each boundary, so a segment can run up to one keyframe interval past `segment_seconds`.
-- The source needs regular keyframes. The splitter doesn't force them.
-- The whole source is downloaded to local disk before splitting.
+- Repeating an event is safe. The marker stops a second split. A crash part-way through redoes the work with identical results, and a task published twice is harmless downstream.
+- Cuts land on keyframes, so a segment can run up to one keyframe interval past 10 seconds. The source needs regular keyframes.
 
-## Evals
+## Code and tests
 
-- L2 `evals/test_split.py`: segment durations and coverage of the source.
-- `evals/test_splitter_app.py`: an upload writes segments and the manifest and publishes 9 tasks, with the manifest and `TRANSCODING` (with its total) before the first publish and the marker after the last. A repeated event, other object names, an unknown job and a malformed event publish nothing; a non-video file and a missing source fail the job.
+- `splitter.app`: the HTTP handler. `create_app(raw, work, publisher, tasks_topic, jobs)`. Without arguments it reads `RAW_BUCKET`, `WORK_BUCKET`, `TASKS_TOPIC` and `FIRESTORE_DATABASE`.
+- `splitter.split`: `split_source`, the ffmpeg cut, also used by the local runner.
+- Deployed as `transcode-splitter` (see `infra/SPEC.md`).
+- Tests: `evals/test_split.py`, `evals/test_splitter_app.py`.
