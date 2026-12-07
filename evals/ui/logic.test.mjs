@@ -1,5 +1,5 @@
 // Browser logic of the UI, without a browser: labels and the polling schedule.
-// Run with: node --test evals/ui/
+// Run with: node --test 'evals/ui/*.test.mjs' (part of make test)
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

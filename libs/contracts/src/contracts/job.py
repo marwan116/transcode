@@ -1,4 +1,4 @@
-"""The job record: status, progress, outputs and error, as the API reports them.
+"""The job record: owner, status, progress, outputs and error, as the API reports them.
 
 Services change a job only through adapters.jobs.JobStore, which applies the
 status rules in contracts.status. to_dict and from_dict are the stored form.
@@ -37,6 +37,7 @@ class Job:
     tasks_done: int = 0
     outputs: Mapping[str, str] = field(default_factory=dict)  # rendition -> work-bucket key, set with DONE
     error: JobError | None = None
+    owner: str = ""  # the signed-in user's ID (Identity Platform uid); empty for jobs made outside the API
 
     def to_dict(self) -> dict[str, Any]:
         """Every field but job_id, which is the document's name."""
@@ -48,6 +49,7 @@ class Job:
             "tasks_done": self.tasks_done,
             "outputs": dict(self.outputs),
             "error": None if self.error is None else {"code": self.error.code, "message": self.error.message},
+            "owner": self.owner,
         }
 
     @classmethod
@@ -62,4 +64,5 @@ class Job:
             tasks_done=data.get("tasks_done", 0),
             outputs=dict(data.get("outputs") or {}),
             error=None if error is None else JobError(error["code"], error["message"]),
+            owner=data.get("owner", ""),
         )

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transcode</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Transcode</h1>
+  <div id="who" hidden><span id="email"></span> <button id="sign-out" class="link">Sign out</button></div>
+</header>
+
+<main>
+  <section id="signed-out" hidden>
+    <h2>Turn one video into three sizes</h2>
+    <p>Upload a video and get it back at 1080p, 720p and 480p, ready to download.</p>
+    <ul class="limits">
+      <li>Up to 2 GiB per video</li>
+      <li>5 new videos an hour, 20 a day, 2 in progress at a time</li>
+      <li>Results are deleted after 7 days</li>
+    </ul>
+    <button id="sign-in" class="primary">Sign in with Google</button>
+  </section>
+
+  <section id="signed-in" hidden>
+    <form id="new-job" class="drop" aria-label="New video">
+      <p>Drop a video here, or</p>
+      <label class="primary button">Choose a file<input id="file" type="file" accept="video/*" hidden></label>
+      <p id="upload-status" class="note" role="status"></p>
+      <progress id="upload-progress" max="100" value="0" hidden></progress>
+    </form>
+
+    <div class="cols">
+      <section aria-labelledby="jobs-title">
+        <h2 id="jobs-title">Your videos</h2>
+        <ul id="jobs" class="jobs"></ul>
+        <p id="jobs-empty" class="note" hidden>No videos yet.</p>
+      </section>
+      <section id="detail" aria-labelledby="detail-title" hidden>
+        <h2 id="detail-title">Video</h2>
+        <ol id="stages" class="stages"></ol>
+        <p id="detail-label"></p>
+        <div role="progressbar" id="detail-bar" class="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><b></b></div>
+        <ul id="outputs" class="outputs"></ul>
+      </section>
+    </div>
+  </section>
+
+  <p id="announce" class="sr-only" aria-live="polite"></p>
+  <p id="error" class="error" role="alert" hidden></p>
+</main>
+
+<script src="/config.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,13 +1,12 @@
-"""Create a job through the API and upload a synthetic test video with its signed policy.
+"""Create a job as a fresh test user and upload a synthetic test video with its signed policy.
 
 The upload is all this script does. Eventarc then starts the splitter, and the
-rest of the pipeline runs in the cloud. The API chose the job ID, so it can be
-printed for polling.
+rest of the pipeline runs in the cloud. The job belongs to a new test user
+(scripts/users.py), so earlier runs never count against its limits.
 
 Usage:
-  python scripts/upload.py --api API_URL [--seconds 30]
-Prints the job ID. Then check the outputs with:
-  make verify JOB=ID
+  python scripts/upload.py --gateway URL --api-key KEY --evals-sa EMAIL [--seconds 30]
+Prints JOB=… OWNER=…; pass both to make verify.
 """
 
 import argparse
@@ -22,6 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import static_ffmpeg  # noqa: E402
 
 from api_client import ApiClient, upload_with_policy  # noqa: E402
+from users import id_token, new_uid  # noqa: E402
 
 
 def make_fixture(path: Path, seconds: int) -> None:
@@ -40,20 +40,24 @@ def make_fixture(path: Path, seconds: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--api", required=True, help="job API base URL (the api_url output)")
+    parser.add_argument("--gateway", required=True, help="API Gateway base URL (the gateway_url output)")
+    parser.add_argument("--api-key", required=True, help="the web_api_key output")
+    parser.add_argument("--evals-sa", required=True, help="the evals_service_account output")
     parser.add_argument("--seconds", type=int, default=30)
     args = parser.parse_args()
 
     static_ffmpeg.add_paths()
-    job = ApiClient(args.api).create_job()
+    owner = new_uid()
+    token = id_token(owner, api_key=args.api_key, signer_email=args.evals_sa)
+    job = ApiClient(args.gateway, token).create_job()
 
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "source.mp4"
         make_fixture(source, args.seconds)
         response = upload_with_policy(job["upload"], source, "video/mp4")
     response.raise_for_status()
-    print(f"uploaded {job['upload']['fields']['key']} for job {job['job_id']}", file=sys.stderr)
-    print(job["job_id"])
+    print(f"uploaded {job['upload']['fields']['key']} for job {job['job_id']} as {owner}", file=sys.stderr)
+    print(f"JOB={job['job_id']} OWNER={owner}")
 
 
 if __name__ == "__main__":

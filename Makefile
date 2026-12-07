@@ -13,7 +13,7 @@ TF_VARS := -var project_id=$(PROJECT) -var region=$(REGION)
 ## Local
 test:            ## Run the local evals (no GCP needed): pytest, then the UI's browser logic in node
 	uv run pytest
-	node --test evals/ui/
+	node --test 'evals/ui/*.test.mjs'
 
 ## Infrastructure (Terraform)
 infra-init:      ## Download providers

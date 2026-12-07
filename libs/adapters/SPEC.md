@@ -14,12 +14,13 @@ Download, upload, check, list, and read or write small text files, by key. `GcsS
 
 The only way a service touches job state.
 
-- `create`: a new job at `AWAITING_UPLOAD`.
+- `create`: a new job at `AWAITING_UPLOAD`, with its owner. Given limits, it first checks the owner's recent jobs, and refuses with `LimitExceeded` without writing anything.
 - `get`: the job, or `None`.
+- `list_for`: an owner's jobs, newest first.
 - `advance`: move the job forward and set fields. A step the job has already taken changes nothing, and so does any move once the job is finished. Skipping a step is an error.
 - `record_task`: count a task the first time its ID is seen, and return the job.
 
-`FirestoreJobStore` keeps one document per job, and one per counted task under it. Each `advance` and `record_task` is a single transaction, so concurrent workers never lose or double a count. `MemoryJobStore` is for tests.
+`FirestoreJobStore` keeps one document per job, and one per counted task under it. Each `advance` and `record_task` is a single transaction, so concurrent workers never lose or double a count. A limited `create` is one transaction too. It reads and writes a per-person document, so two creates for the same person run one after the other. Listing and the limit check query jobs by owner and creation time, which needs a composite index. `MemoryJobStore` is for tests, with a settable clock.
 
 ## Signer (`adapters.signing`)
 
@@ -31,4 +32,4 @@ Issues a signed upload policy for one exact key in the raw bucket, with size and
 
 ## Tests
 
-`evals/test_jobs_store.py` checks the job-store rules. The service evals cover the in-memory implementations. The real ones run only against a deployed stack.
+`evals/test_jobs_store.py` checks the job-store rules, limits included. The service evals cover the in-memory implementations. The real ones run only against a deployed stack.

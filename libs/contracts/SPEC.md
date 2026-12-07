@@ -27,7 +27,11 @@ AWAITING_UPLOAD → SPLITTING → TRANSCODING → FINALIZING → DONE
 
 ## The job record
 
-A job has an ID (`j-` and 16 random hex characters), a status, timestamps, its task counts, its outputs once `DONE`, and an error (`not_video` or `source_missing`) if it failed.
+A job has an ID (`j-` and 16 random hex characters), an owner (the signed-in user's ID), a status, timestamps, its task counts, its outputs once `DONE`, and an error (`not_video` or `source_missing`) if it failed.
+
+## Limits
+
+Each person may start 5 jobs an hour and 20 a day, and have 2 active at once. A job is active while it's being split, transcoded or finalized, or while it waits for an upload whose 15-minute policy is still valid. `check` looks at the owner's jobs from the last day and returns why a new job is refused, with how long to wait when that's known, or nothing. So a job stuck mid-pipeline stops counting after a day.
 
 ## Messages
 
@@ -53,4 +57,4 @@ Indices are zero-padded, so sorting by name sorts by position.
 
 ## Code and tests
 
-One module per part: `contracts.presets`, `.status`, `.job`, `.messages`, `.manifest`, `.paths`. Tests: `evals/test_contracts.py`, `evals/test_status.py`.
+One module per part: `contracts.presets`, `.status`, `.job`, `.limits`, `.messages`, `.manifest`, `.paths`. Tests: `evals/test_contracts.py`, `evals/test_status.py`, `evals/test_limits.py`.
