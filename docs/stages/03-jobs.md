@@ -1,6 +1,6 @@
 # Stage 3: Jobs (an API creates jobs; Firestore tracks status and progress)
 
-Status: code, evals and infrastructure built; local evals and validation pass. Deploy waits for the Stage 2 gate. This doc is the spec for Stage 3 until it's deployed. Each component's `SPEC.md` changes in the same commit as the code that makes it true.
+Status: done (gate passed 2026-12-06, job `j-09f2aaad68ecedb9`, image `82dc9db`). All five cloud evals passed, the Stage 1 and Stage 2 evals among them. The policy eval first expected `403`; Cloud Storage answers a policy violation with `400 InvalidPolicyDocument`, and the eval was corrected in `2b0df0c`. This page records Stage 3 as it was built.
 
 ## Goal
 

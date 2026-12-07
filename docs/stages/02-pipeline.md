@@ -1,6 +1,6 @@
 # Stage 2: Pipeline (upload in, one MP4 per rendition out)
 
-Status: services, infrastructure and image built; local evals and `terraform validate` pass. Deploy and the cloud gate are next. This doc is the spec for Stage 2 until it's deployed. Each component's `SPEC.md` is updated in the same commit as the code that makes it true.
+Status: done (gate passed 2026-12-06, on the Stage 3 deployment). Stage 2's cloud eval was not run on its own; it passed on job `j-09f2aaad68ecedb9`, which ran through the Stage 3 stack. This page records Stage 2 as it was built. The current runbook is in [03-jobs.md](03-jobs.md).
 
 ## Goal
 
