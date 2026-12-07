@@ -1,7 +1,8 @@
 """Stage 3 cloud eval: a job created through the API reaches DONE, and its upload policy holds.
 
-Needs a deployed stack. Create and upload with `make upload`, then run `make verify JOB=…`,
-which sets TRANSCODE_API_URL and TRANSCODE_JOB_ID. Calls carry your gcloud identity token.
+Needs a deployed stack. Create and upload with `make upload`, then run
+`make verify JOB=… OWNER=…`, which sets TRANSCODE_JOB_ID and TRANSCODE_JOB_OWNER.
+Calls go through the gateway as the job's owner (evals/cloud_users.py).
 """
 
 import os
@@ -11,23 +12,25 @@ import httpx
 import pytest
 
 from api_client import ApiClient, upload_with_policy
+from evals.cloud_users import CONFIGURED, client_for, fresh_client
 from contracts.presets import RENDITIONS, by_name
 from evals.probe import probe
 
-API_URL = os.environ.get("TRANSCODE_API_URL", "")
 JOB = os.environ.get("TRANSCODE_JOB_ID", "")
+OWNER = os.environ.get("TRANSCODE_JOB_OWNER", "")
 TIMEOUT_S = 900  # same budget as the Stage 2 cloud eval
 POLL_S = 10
 
 pytestmark = [
     pytest.mark.cloud,
-    pytest.mark.skipif(not (API_URL and JOB), reason="set TRANSCODE_API_URL and TRANSCODE_JOB_ID"),
+    pytest.mark.skipif(not (CONFIGURED and JOB and OWNER), reason="run through make verify JOB=… OWNER=…"),
 ]
 
 
 @pytest.fixture(scope="module")
 def api() -> ApiClient:
-    return ApiClient(API_URL)
+    """The job's owner, calling through the gateway."""
+    return client_for(OWNER)
 
 
 def wait_until_finished(api: ApiClient, job_id: str) -> dict:
@@ -66,7 +69,8 @@ def test_download_links_serve_each_rendition(api, tmp_path):
 
 def test_upload_policy_rejects_a_non_video(api, tmp_path):
     """Cloud Storage refuses an upload whose Content-Type isn't video/*, and the job keeps waiting."""
-    job = api.create_job()
+    user = fresh_client()  # its own user, so the owner's active-job limit isn't spent
+    job = user.create_job()
     notes = tmp_path / "notes.txt"
     notes.write_text("not a video")
 
@@ -76,4 +80,4 @@ def test_upload_policy_rejects_a_non_video(api, tmp_path):
     assert response.status_code == 400
     assert "InvalidPolicyDocument" in response.text
     assert "$Content-Type" in response.text
-    assert api.get_job(job["job_id"])["status"] == "AWAITING_UPLOAD"
+    assert user.get_job(job["job_id"])["status"] == "AWAITING_UPLOAD"

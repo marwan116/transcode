@@ -1,13 +1,17 @@
-"""Job store contract: statuses only move forward, repeats are no-ops, and each task counts once.
+"""Job store contract: statuses only move forward, repeats are no-ops, each task counts once,
+and a person's new jobs are checked against their limits.
 
 These run against MemoryJobStore. FirestoreJobStore implements the same contract
 and is exercised by the cloud evals.
 """
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
-from adapters.jobs import JobExists, JobMissing, MemoryJobStore
+from adapters.jobs import JobExists, JobMissing, LimitExceeded, MemoryJobStore
 from contracts.job import JobError
+from contracts.limits import Limits
 from contracts.status import JobStatus
 
 JOB = "j-1"
@@ -117,3 +121,108 @@ def test_recording_a_task_for_an_unknown_job_raises(jobs):
 def test_advancing_an_unknown_job_raises(jobs):
     with pytest.raises(JobMissing):
         jobs.advance("j-nope", JobStatus.SPLITTING)
+
+
+# ---------------------------------------------------------------- owners and limits (Stage 4)
+
+ALICE, BOB = "u-alice", "u-bob"
+START = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+
+
+class Clock:
+    """A settable clock for the store, so tests can step through the limit windows."""
+
+    def __init__(self) -> None:
+        self.now = START
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **delta) -> None:
+        self.now += timedelta(**delta)
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def owned(clock):
+    """An empty store on the test clock."""
+    return MemoryJobStore(clock=clock)
+
+
+def create_finished(store: MemoryJobStore, job_id: str, owner: str) -> None:
+    """Create a job under the limits and fail it at once, so it isn't active."""
+    store.create(job_id, owner, limits=Limits())
+    store.advance(job_id, JobStatus.FAILED, error=JobError("not_video", "test"))
+
+
+def test_created_job_records_its_owner(owned):
+    owned.create("j-a", ALICE)
+
+    assert owned.get("j-a").owner == ALICE
+
+
+def test_list_shows_only_the_owners_jobs_newest_first(owned, clock):
+    """Each person sees their own jobs, most recent first; others' jobs never appear."""
+    owned.create("j-a1", ALICE)
+    clock.advance(minutes=1)
+    owned.create("j-b1", BOB)
+    clock.advance(minutes=1)
+    owned.create("j-a2", ALICE)
+
+    assert [j.job_id for j in owned.list_for(ALICE)] == ["j-a2", "j-a1"]
+    assert [j.job_id for j in owned.list_for(BOB)] == ["j-b1"]
+
+
+def test_list_is_capped(owned, clock):
+    for i in range(5):
+        owned.create(f"j-{i}", ALICE)
+        clock.advance(seconds=1)
+
+    assert [j.job_id for j in owned.list_for(ALICE, limit=2)] == ["j-4", "j-3"]
+
+
+def test_create_past_the_hourly_limit_raises_and_creates_nothing(owned, clock):
+    """The sixth job in an hour is refused with a retry time, and no job document is written."""
+    for i in range(5):
+        create_finished(owned, f"j-{i}", ALICE)
+        clock.advance(minutes=1)
+
+    with pytest.raises(LimitExceeded) as refused:
+        owned.create("j-6", ALICE, limits=Limits())
+
+    assert refused.value.refusal.code == "too_many_jobs"
+    assert refused.value.refusal.retry_after > 0
+    assert owned.get("j-6") is None
+
+
+def test_limits_are_per_person(owned):
+    """Alice at her limit doesn't stop Bob."""
+    for i in range(5):
+        create_finished(owned, f"j-{i}", ALICE)
+
+    owned.create("j-b", BOB, limits=Limits())
+
+    assert owned.get("j-b").owner == BOB
+
+
+def test_hourly_window_frees_up(owned, clock):
+    """An hour after the first of five jobs, a sixth is allowed."""
+    for i in range(5):
+        create_finished(owned, f"j-{i}", ALICE)
+
+    clock.advance(hours=1, seconds=1)
+    owned.create("j-6", ALICE, limits=Limits())
+
+    assert owned.get("j-6") is not None
+
+
+def test_create_without_limits_is_never_refused(owned):
+    """Callers that pass no limits, such as other services' evals, aren't limited."""
+    for i in range(7):
+        owned.create(f"j-{i}", ALICE)
+
+    assert len(owned.list_for(ALICE)) == 7

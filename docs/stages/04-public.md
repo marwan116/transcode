@@ -64,7 +64,7 @@ The API trusts the header because only the gateway's service account may invoke 
 | New jobs | 5 per hour and 20 per day, per person | `429`, code `too_many_jobs`, with `Retry-After` |
 | Active jobs | 2 per person | `429`, code `too_many_active_jobs` |
 
-A job counts as active while it's being split, transcoded or finalized. An `AWAITING_UPLOAD` job counts only for the 15 minutes its upload policy is valid, so an abandoned upload doesn't block its owner.
+A job counts as active while it's being split, transcoded or finalized. An `AWAITING_UPLOAD` job counts only for the 15 minutes its upload policy is valid, so an abandoned upload doesn't block its owner. Only the last day's jobs are looked at, so a job stuck mid-pipeline stops counting after a day.
 
 The check and the job creation happen in one Firestore transaction on a per-person document, so two requests at once can't both slip under a limit. Limits are API constants, the same for everyone.
 
@@ -124,7 +124,7 @@ Written first, failing, before the code.
 | Eval | File | Runs |
 |---|---|---|
 | No user header → `401`; another person's job → `404`; listing shows only your jobs, newest first | `evals/test_api_app.py` | locally |
-| 6th job in an hour → `429` `too_many_jobs` with `Retry-After`; 3rd active job → `429` `too_many_active_jobs`; an expired, never-uploaded job doesn't count | `evals/test_api_app.py`, `evals/test_jobs_store.py` | locally |
+| 6th job in an hour → `429` `too_many_jobs` with `Retry-After`; 3rd active job → `429` `too_many_active_jobs`; an expired, never-uploaded job doesn't count | `evals/test_limits.py`, `evals/test_jobs_store.py`, `evals/test_api_app.py` | locally |
 | CORS preflight from the UI origin is allowed, from another origin it isn't | `evals/test_api_app.py` | locally |
 | UI serves the page and a `/config.js` built from its environment | `evals/test_ui_app.py` | locally |
 | Every job status has a UI label; the polling schedule backs off and honours `Retry-After` | `evals/ui/*.test.mjs` (`node --test`) | locally |

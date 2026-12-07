@@ -33,6 +33,7 @@ pythonpath = [
     "services/worker/src",
     "services/finalizer/src",
     "services/api/src",
+    "services/ui/src",
     "scripts",
 ]
 markers = [

@@ -1,5 +1,10 @@
-"""Stage 3 API: create a job with a signed upload policy, then read its status, progress and links."""
+"""Job API: create a job with a signed upload policy, read its status, progress and links,
+and list your jobs. Every call is made as a signed-in user, whose identity API Gateway
+passes in X-Apigateway-Api-Userinfo.
+"""
 
+import base64
+import json
 from datetime import timedelta
 
 import pytest
@@ -14,6 +19,16 @@ from contracts.status import JobStatus
 
 TASKS = 9  # one 3-segment source × three renditions
 GIB = 1024**3
+ALICE, BOB = "u-alice", "u-bob"
+UI_ORIGIN = "https://transcode-ui.example.run.app"
+USERINFO = "X-Apigateway-Api-Userinfo"
+
+
+def userinfo(uid: str) -> dict[str, str]:
+    """The header API Gateway adds after checking a Firebase ID token: its claims, base64url without padding."""
+    claims = {"sub": uid, "user_id": uid, "iss": "https://securetoken.google.com/p", "aud": "p"}
+    encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return {USERINFO: encoded}
 
 
 @pytest.fixture
@@ -27,8 +42,25 @@ def signer():
 
 
 @pytest.fixture
-def client(jobs, signer):
-    return TestClient(create_app(jobs, signer))
+def app(jobs, signer):
+    return create_app(jobs, signer, ui_origin=UI_ORIGIN)
+
+
+@pytest.fixture
+def client(app):
+    """Calls as Alice, the way every request arrives through the gateway."""
+    return TestClient(app, headers=userinfo(ALICE))
+
+
+@pytest.fixture
+def bob(app):
+    return TestClient(app, headers=userinfo(BOB))
+
+
+@pytest.fixture
+def anonymous(app):
+    """A call with no user header: one that didn't come through the gateway."""
+    return TestClient(app)
 
 
 def create_job(client: TestClient) -> str:
@@ -140,3 +172,92 @@ def test_unchanged_job_returns_304(client, jobs):
     assert unchanged.status_code == 304
     assert changed.status_code == 200
     assert changed.headers["etag"] != etag
+
+
+# ---------------------------------------------------------------- Stage 4: who's calling, whose job, limits
+
+
+def test_call_without_a_user_is_401(anonymous):
+    """No gateway user header means the caller wasn't signed in: every endpoint refuses."""
+    assert anonymous.post("/v1/jobs").status_code == 401
+    assert anonymous.get("/v1/jobs").status_code == 401
+    assert anonymous.get("/v1/jobs/j-any").status_code == 401
+
+
+def test_unreadable_user_header_is_401(app):
+    garbled = TestClient(app, headers={USERINFO: "not base64 json"})
+
+    assert garbled.post("/v1/jobs").status_code == 401
+
+
+def test_job_belongs_to_its_creator(client, jobs):
+    job_id = create_job(client)
+
+    assert jobs.get(job_id).owner == ALICE
+
+
+def test_someone_elses_job_is_404(client, bob):
+    """Bob can't read Alice's job, and can't tell it exists: same answer as a missing job."""
+    job_id = create_job(client)
+
+    response = bob.get(f"/v1/jobs/{job_id}")
+
+    assert response.status_code == 404
+    assert response.json() == bob.get("/v1/jobs/j-nope").json()
+
+
+def test_list_shows_your_jobs_newest_first(client, bob):
+    """Each person's list holds only their jobs, newest first, with status and progress."""
+    first, second = create_job(client), create_job(client)
+    create_job(bob)
+
+    listed = client.get("/v1/jobs").json()["jobs"]
+
+    assert [j["job_id"] for j in listed] == [second, first]
+    assert listed[0]["status"] == "AWAITING_UPLOAD"
+    assert listed[0]["progress"]["percent"] == 0
+
+
+def test_create_past_the_limit_is_429_with_retry_after(client, jobs):
+    """The sixth job in an hour is refused with its code and a Retry-After in seconds."""
+    for _ in range(5):
+        job_id = create_job(client)
+        jobs.advance(job_id, JobStatus.FAILED, error=JobError("not_video", "test"))  # not active
+
+    response = client.post("/v1/jobs")
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "too_many_jobs"
+    assert int(response.headers["retry-after"]) > 0
+
+
+def test_third_active_job_is_429(client):
+    """Two jobs waiting for their uploads are active, so a third is refused, with no Retry-After."""
+    create_job(client)
+    create_job(client)
+
+    response = client.post("/v1/jobs")
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "too_many_active_jobs"
+    assert "retry-after" not in response.headers
+
+
+def test_preflight_from_the_ui_is_allowed(anonymous):
+    """The browser's CORS preflight carries no token, and the API answers it for the UI's origin only."""
+    preflight = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
+
+    ours = anonymous.options("/v1/jobs", headers={"Origin": UI_ORIGIN, **preflight})
+    theirs = anonymous.options("/v1/jobs", headers={"Origin": "https://evil.example", **preflight})
+
+    assert ours.status_code == 200
+    assert ours.headers["access-control-allow-origin"] == UI_ORIGIN
+    assert "access-control-allow-origin" not in theirs.headers
+
+
+def test_ui_can_read_etag_and_retry_after(client):
+    """Cross-origin JavaScript sees only exposed headers; the UI needs ETag, Retry-After and Location."""
+    response = client.get("/v1/jobs", headers={"Origin": UI_ORIGIN})
+
+    exposed = {h.strip().lower() for h in response.headers["access-control-expose-headers"].split(",")}
+    assert {"etag", "retry-after", "location"} <= exposed

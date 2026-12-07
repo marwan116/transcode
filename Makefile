@@ -11,8 +11,9 @@ TF_VARS := -var project_id=$(PROJECT) -var region=$(REGION)
 .PHONY: test test-cloud infra-init infra-plan infra-apply image deploy upload verify teardown
 
 ## Local
-test:            ## Run the local evals (no GCP needed)
+test:            ## Run the local evals (no GCP needed): pytest, then the UI's browser logic in node
 	uv run pytest
+	node --test evals/ui/
 
 ## Infrastructure (Terraform)
 infra-init:      ## Download providers
