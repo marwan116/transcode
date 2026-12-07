@@ -440,6 +440,23 @@ wheels = [
 ]
 
 [[package]]
+name = "google-cloud-firestore"
+version = "2.34.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core", extra = ["grpc"] },
+    { name = "google-auth" },
+    { name = "google-cloud-core" },
+    { name = "grpcio" },
+    { name = "proto-plus" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/fd/dc/0c82610b5c7538a4c67e0db44908af363c31304aed4df5edb8baad5ce21c/google_cloud_firestore-2.34.2.tar.gz", hash = "sha256:22cea1fe9fbc772ab6d329be97f37e1873de9fe0dbde37732c172ca114c6e1b1", size = 676823, upload-time = "2026-12-03T23:24:37.701Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/be/46/05d47231c2026e2bbd0d4b56c0eb1d110e14ebe3f0aae5d3fd29c4abde3e/google_cloud_firestore-2.34.2-py3-none-any.whl", hash = "sha256:d3e0f9a17fab7265b6f3964c58a6862205b0ccfeed297495e260eff0121b4ded", size = 445325, upload-time = "2026-12-03T23:24:36.195Z" },
+]
+
+[[package]]
 name = "google-cloud-pubsub"
 version = "2.44.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1228,6 +1245,7 @@ dev = [
     { name = "static-ffmpeg" },
 ]
 gcp = [
+    { name = "google-cloud-firestore" },
     { name = "google-cloud-pubsub" },
 ]
 
@@ -1244,7 +1262,10 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "static-ffmpeg", specifier = ">=2.13" },
 ]
-gcp = [{ name = "google-cloud-pubsub", specifier = ">=2.21" }]
+gcp = [
+    { name = "google-cloud-firestore", specifier = ">=2.19" },
+    { name = "google-cloud-pubsub", specifier = ">=2.21" },
+]
 
 [[package]]
 name = "twine"

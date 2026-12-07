@@ -24,6 +24,12 @@ resource "google_pubsub_topic_iam_member" "splitter_publishes_tasks" {
   member = "serviceAccount:${google_service_account.splitter.email}"
 }
 
+resource "google_project_iam_member" "splitter_uses_firestore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.splitter.email}"
+}
+
 resource "google_cloud_run_v2_service" "splitter" {
   name                = "transcode-splitter"
   location            = var.region
@@ -61,6 +67,10 @@ resource "google_cloud_run_v2_service" "splitter" {
       env {
         name  = "WORK_BUCKET"
         value = google_storage_bucket.work.name
+      }
+      env {
+        name  = "FIRESTORE_DATABASE"
+        value = google_firestore_database.jobs.name
       }
       env {
         name  = "TASKS_TOPIC"

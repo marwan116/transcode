@@ -1,6 +1,6 @@
 # Stage 3: Jobs (an API creates jobs; Firestore tracks status and progress)
 
-Status: design. This doc is the spec for Stage 3 until it's built. Each component's `SPEC.md` changes in the same commit as the code that makes it true. Stage 3 is not deployed until the Stage 2 gate passes.
+Status: code, evals and infrastructure built; local evals and validation pass. Deploy waits for the Stage 2 gate. This doc is the spec for Stage 3 until it's deployed. Each component's `SPEC.md` changes in the same commit as the code that makes it true. Stage 3 is not deployed until the Stage 2 gate passes.
 
 ## Goal
 

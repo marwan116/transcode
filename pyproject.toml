@@ -20,6 +20,7 @@ dev = [
 ]
 gcp = [
     "google-cloud-pubsub>=2.21",
+    "google-cloud-firestore>=2.19",
 ]
 
 [tool.pytest.ini_options]

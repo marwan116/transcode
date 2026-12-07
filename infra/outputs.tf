@@ -19,6 +19,7 @@ output "service_urls" {
     splitter  = google_cloud_run_v2_service.splitter.uri
     worker    = google_cloud_run_v2_service.worker.uri
     finalizer = google_cloud_run_v2_service.finalizer.uri
+    api       = google_cloud_run_v2_service.api.uri
   }
 }
 
@@ -28,4 +29,9 @@ output "dead_letter_subscriptions" {
     tasks    = google_pubsub_subscription.tasks_dead_letter_hold.name
     finalize = google_pubsub_subscription.finalize_dead_letter_hold.name
   }
+}
+
+output "api_url" {
+  description = "Base URL of the job API (make upload, cloud evals). Call it with gcloud auth print-identity-token."
+  value       = google_cloud_run_v2_service.api.uri
 }

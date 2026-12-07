@@ -1,6 +1,6 @@
 # API
 
-Creates jobs and reports their status, progress and download links. It never touches media bytes. End-user auth is Stage 4 ([docs/stages/04-public.md](../../docs/stages/04-public.md)).
+Creates jobs and reports their status, progress and download links. It never touches media bytes. Deployed as `transcode-api` (see `infra/SPEC.md`). Private: Cloud Run checks the caller's identity token. End-user auth is Stage 4 ([docs/stages/04-public.md](../../docs/stages/04-public.md)).
 
 ## Endpoints
 

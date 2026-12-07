@@ -1,11 +1,11 @@
-"""Upload a synthetic test video as a new job: it lands at {job}/source.mp4 in the raw bucket.
+"""Create a job through the API and upload a synthetic test video with its signed policy.
 
 The upload is all this script does. Eventarc then starts the splitter, and the
-rest of the pipeline runs in the cloud. The job ID is chosen here, before the
-upload, so it can be printed for polling.
+rest of the pipeline runs in the cloud. The API chose the job ID, so it can be
+printed for polling.
 
 Usage:
-  python scripts/upload.py --project P --bucket RAW_BUCKET [--job ID] [--seconds 30]
+  python scripts/upload.py --api API_URL [--seconds 30]
 Prints the job ID. Then check the outputs with:
   make verify JOB=ID
 """
@@ -14,16 +14,14 @@ import argparse
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "libs/contracts/src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
 import static_ffmpeg  # noqa: E402
-from google.cloud import storage  # noqa: E402
 
-from contracts.paths import source_key  # noqa: E402
+from api_client import ApiClient, upload_with_policy  # noqa: E402
 
 
 def make_fixture(path: Path, seconds: int) -> None:
@@ -42,22 +40,20 @@ def make_fixture(path: Path, seconds: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--project", required=True)
-    parser.add_argument("--bucket", required=True, help="raw bucket created by the infrastructure")
-    parser.add_argument("--job", default=None, help="job ID; defaults to j-<unix time>")
+    parser.add_argument("--api", required=True, help="job API base URL (the api_url output)")
     parser.add_argument("--seconds", type=int, default=30)
     args = parser.parse_args()
 
     static_ffmpeg.add_paths()
-    job = args.job or f"j-{int(time.time())}"
-    bucket = storage.Client(project=args.project).bucket(args.bucket)
+    job = ApiClient(args.api).create_job()
 
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "source.mp4"
         make_fixture(source, args.seconds)
-        bucket.blob(source_key(job)).upload_from_filename(str(source), content_type="video/mp4")
-    print(f"uploaded gs://{args.bucket}/{source_key(job)}", file=sys.stderr)
-    print(job)
+        response = upload_with_policy(job["upload"], source, "video/mp4")
+    response.raise_for_status()
+    print(f"uploaded {job['upload']['fields']['key']} for job {job['job_id']}", file=sys.stderr)
+    print(job["job_id"])
 
 
 if __name__ == "__main__":

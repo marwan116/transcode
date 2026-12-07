@@ -31,6 +31,12 @@ variable "max_splitter_instances" {
   default     = 2
 }
 
+variable "max_api_instances" {
+  description = "Upper bound on API instances. Each serves up to 80 requests at once."
+  type        = number
+  default     = 2
+}
+
 variable "max_finalizer_instances" {
   description = "Upper bound on finalizer instances: one job per instance."
   type        = number

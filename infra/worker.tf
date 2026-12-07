@@ -34,6 +34,12 @@ resource "google_pubsub_topic_iam_member" "pubsub_forwards_to_tasks_dlq" {
   member = local.pubsub_agent
 }
 
+resource "google_project_iam_member" "worker_uses_firestore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.worker.email}"
+}
+
 resource "google_cloud_run_v2_service" "worker" {
   name                = "transcode-worker"
   location            = var.region
@@ -67,6 +73,10 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "WORK_BUCKET"
         value = google_storage_bucket.work.name
+      }
+      env {
+        name  = "FIRESTORE_DATABASE"
+        value = google_firestore_database.jobs.name
       }
       env {
         name  = "FINALIZE_TOPIC"

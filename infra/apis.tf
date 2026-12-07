@@ -11,6 +11,7 @@ locals {
     "run.googleapis.com",
     "pubsub.googleapis.com",
     "eventarc.googleapis.com",
+    "firestore.googleapis.com",
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "storage.googleapis.com",
