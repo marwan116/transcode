@@ -45,8 +45,8 @@ Built on Cloud Run and Pub/Sub. Scales to zero, so an idle project costs close t
 
 | Component | Runs on | Public? | Spec |
 |---|---|---|---|
-| UI | Firebase Hosting | yes | [ui.md](ui.md) |
-| Gateway | API Gateway | yes, auth required | [gateway.md](gateway.md) |
+| UI | Firebase Hosting | yes | [04-public.md](../04-public.md) |
+| Gateway | API Gateway | yes, auth required | [04-public.md](../04-public.md) |
 | API | Cloud Run `transcode-api` | no, gateway only | [services/api/SPEC.md](../../../services/api/SPEC.md) |
 | Splitter | Cloud Run `transcode-splitter` | no, Eventarc only | [services/splitter/SPEC.md](../../../services/splitter/SPEC.md) |
 | Worker | Cloud Run `transcode-worker` | no, Pub/Sub only | [services/worker/SPEC.md](../../../services/worker/SPEC.md) |
@@ -67,7 +67,7 @@ Built on Cloud Run and Pub/Sub. Scales to zero, so an idle project costs close t
 
 ## Limits
 
-Defaults for the learning project. Values and where they're enforced are in the [gateway design](gateway.md#limits).
+Defaults for the learning project. Stage 4 takes the job-creation limits ([04-public.md](../04-public.md#limits)); the rest are later.
 
 - 2 GiB and 60 minutes per source
 - 5 job creations per hour, 20 per day
