@@ -56,6 +56,7 @@ Settings live in a gitignored `terraform.tfvars`, with `terraform.tfvars.example
 - **Apply fails with permission errors right after APIs are enabled.** Google's service agents take a few minutes to get their permissions. The stack waits 90 s before creating the Eventarc trigger; if that isn't enough, apply again.
 - **An upload never starts a job.** Check the splitter's logs, and that the job was created through the API.
 - **`POST /v1/jobs` returns 500.** The API can't sign yet, usually because its grant on itself is still propagating.
+- **An upload returns `400 InvalidPolicyDocument`.** The file broke the upload policy: wrong key, type or size, or the policy expired. The response names the failed condition.
 - **A job stalls.** Pull the matching `*-dlq-hold` subscription, then read that service's logs.
 - **Creating the `transcode` database fails right after a teardown.** The name isn't free yet. Wait a few minutes.
 

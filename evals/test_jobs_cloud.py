@@ -72,5 +72,8 @@ def test_upload_policy_rejects_a_non_video(api, tmp_path):
 
     response = upload_with_policy(job["upload"], notes, "text/plain")
 
-    assert response.status_code == 403
+    # A violated policy condition is a 400 whose body names the condition.
+    assert response.status_code == 400
+    assert "InvalidPolicyDocument" in response.text
+    assert "$Content-Type" in response.text
     assert api.get_job(job["job_id"])["status"] == "AWAITING_UPLOAD"
