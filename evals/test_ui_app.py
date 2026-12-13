@@ -63,6 +63,18 @@ def test_config_is_not_cached(client):
     assert client.get("/config.js").headers["cache-control"] == "no-store"
 
 
+def test_app_files_are_revalidated_on_every_load(client):
+    """A browser must check each app file before reusing it, so a redeploy can't mix a new
+    page with an old script. An unchanged file then costs only a 304."""
+    for name in ("", "index.html", "app.js", "logic.js", "style.css"):
+        response = client.get(f"/{name}")
+
+        again = client.get(f"/{name}", headers={"If-None-Match": response.headers["etag"]})
+
+        assert response.headers["cache-control"] == "no-cache", name
+        assert again.status_code == 304, name
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_every_job_status_has_a_label():
     """The UI's label table covers exactly the statuses in contracts.status."""

@@ -20,6 +20,16 @@ from adapters.env import required_env
 STATIC = Path(__file__).parent / "static"
 
 
+class RevalidatedFiles(StaticFiles):
+    """Static files the browser checks before each reuse, so a redeploy never mixes a new
+    page with an old script. The ETag keeps an unchanged file to a 304."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 @dataclass(frozen=True)
 class UiConfig:
     gateway_url: str
@@ -59,5 +69,5 @@ def create_app(config: UiConfig | None = None) -> FastAPI:
         # A redeploy can change the config, so browsers must not keep an old copy.
         return Response(script, media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
-    app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
+    app.mount("/", RevalidatedFiles(directory=STATIC, html=True), name="static")
     return app

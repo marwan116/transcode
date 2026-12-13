@@ -12,7 +12,7 @@ It enforces nothing. The browser's checks on file type and size are a courtesy, 
 
 ## Interface
 
-- `GET /` and the static files: the app (`index.html`, `app.js`, `logic.js`, `style.css`).
+- `GET /` and the static files: the app (`index.html`, `app.js`, `logic.js`, `style.css`). They're sent with `Cache-Control: no-cache`, so the browser checks its copy on every load (a `304` when unchanged), and a redeploy never runs a new page with an old script.
 - `GET /config.js` sets `window.TRANSCODE_CONFIG`: the gateway URL and the Firebase web config. All of it is public by design. It's never cached, so a redeploy takes effect at once.
 
 ## Behavior
