@@ -20,7 +20,8 @@ output "service_urls" {
     worker    = google_cloud_run_v2_service.worker.uri
     finalizer = google_cloud_run_v2_service.finalizer.uri
     api       = google_cloud_run_v2_service.api.uri
-    ui        = google_cloud_run_v2_service.ui.uri
+    # The UI also answers on .uri, but sign-in and CORS allow only this address.
+    ui = local.ui_origin
   }
 }
 
