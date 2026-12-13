@@ -1,6 +1,6 @@
 # Stage 4: Public (sign-in, a web UI, per-user limits)
 
-Status: design. This doc is the spec for Stage 4 until it's built. Each component's `SPEC.md` changes in the same commit as the code that makes it true.
+Status: done (gate passed 2026-12-12, browser check on image `ddbce93`). All 12 cloud evals passed on job `j-00e1d87bc28be78b`, the Stage 1–3 evals among them. They ran before sign-in moved from Google to email links (`9f051e7`); test users sign in with custom tokens, which that change didn't touch. The browser check then passed with email-link sign-in: sign in, upload, `DONE`, download. This page records Stage 4 as it was built.
 
 ## Goal
 
