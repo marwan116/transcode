@@ -31,6 +31,25 @@ variable "max_splitter_instances" {
   default     = 2
 }
 
+variable "max_ui_instances" {
+  description = "Upper bound on UI instances. It serves only static files."
+  type        = number
+  default     = 2
+}
+
+variable "google_oauth_client_id" {
+  description = "OAuth client ID for Google sign-in, from the console (docs/stages/04-public.md). Empty leaves Google sign-in off."
+  type        = string
+  default     = ""
+}
+
+variable "google_oauth_client_secret" {
+  description = "The OAuth client's secret. Kept only in the gitignored terraform.tfvars."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "max_api_instances" {
   description = "Upper bound on API instances. Each serves up to 80 requests at once."
   type        = number

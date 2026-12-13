@@ -5,6 +5,11 @@ region     = "us-central1"
 # Leave empty: make deploy passes the built image.
 image = ""
 
+# Google sign-in: create the OAuth client in the console after the first apply
+# (docs/stages/04-public.md, "The one manual step"), then fill these and apply again.
+google_oauth_client_id     = ""
+google_oauth_client_secret = ""
+
 # Set to enable the monthly budget alert.
 billing_account_id = ""
 budget_amount_usd  = 20

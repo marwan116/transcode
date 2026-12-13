@@ -1,5 +1,5 @@
 # Job API: creates jobs with signed upload policies and reports their status.
-# Private: Cloud Run checks the caller's identity token (Stage 4 puts a gateway in front).
+# Private: only the gateway may invoke it (gateway.tf), and the API trusts the user it names.
 
 resource "google_service_account" "api" {
   account_id   = "transcode-api"
@@ -36,7 +36,7 @@ resource "google_storage_bucket_iam_member" "api_signs_downloads" {
 resource "google_cloud_run_v2_service" "api" {
   name                = "transcode-api"
   location            = var.region
-  ingress             = "INGRESS_TRAFFIC_ALL" # callers come from outside; the identity token is the gate
+  ingress             = "INGRESS_TRAFFIC_ALL" # API Gateway calls from outside the VPC; the invoker role is the gate
   deletion_protection = false
 
   template {
@@ -73,6 +73,10 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "WORK_BUCKET"
         value = google_storage_bucket.work.name
+      }
+      env {
+        name  = "UI_ORIGIN"
+        value = local.ui_origin
       }
     }
   }

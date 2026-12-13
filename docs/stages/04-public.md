@@ -138,14 +138,15 @@ The Stage 1–3 cloud evals keep running on the same job.
 
 ```bash
 make test                      # 1. local evals (pytest and node)
-make infra-plan                # 2. read the plan
-make infra-apply               # 3. the UI and gateway come up, Google sign-in still off
-                               # 4. the manual step above, then make infra-apply again
-make deploy                    # 5. one image, five services
-make upload                    # 6. as a fresh test user, through the gateway; prints the job ID
-make verify JOB=…              # 7. cloud evals
-                               # 8. open the ui_url output in a browser and try it
-make teardown                  # 9. when done
+make infra-init                # 2. download the google-beta provider
+make infra-plan                # 3. read the plan
+make infra-apply               # 4. the UI and gateway come up, Google sign-in still off
+                               # 5. the manual step above, then make infra-apply again
+make deploy                    # 6. one image, five services
+make upload                    # 7. as a fresh test user, through the gateway; prints JOB=… OWNER=…
+make verify JOB=… OWNER=…      # 8. cloud evals
+                               # 9. open the ui_url output in a browser and try it
+make teardown                  # 10. when done
 ```
 
 ## Risks

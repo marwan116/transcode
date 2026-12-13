@@ -14,6 +14,14 @@ resource "google_storage_bucket" "raw" {
   uniform_bucket_level_access = true
   force_destroy               = true # teardown works with uploads present
 
+  # The browser posts uploads straight here with the signed policy.
+  cors {
+    origin          = [local.ui_origin]
+    method          = ["POST"]
+    response_header = ["Content-Type"]
+    max_age_seconds = 3600
+  }
+
   lifecycle_rule {
     condition {
       age = 7

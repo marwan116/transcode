@@ -9,3 +9,18 @@ resource "google_firestore_database" "jobs" {
 
   depends_on = [google_project_service.apis]
 }
+
+# A person's jobs, newest first: the job list and the limit check (libs/adapters, jobs.py).
+resource "google_firestore_index" "jobs_by_owner" {
+  database   = google_firestore_database.jobs.name
+  collection = "jobs"
+
+  fields {
+    field_path = "owner"
+    order      = "ASCENDING"
+  }
+  fields {
+    field_path = "created_at"
+    order      = "DESCENDING"
+  }
+}

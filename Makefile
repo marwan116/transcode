@@ -1,5 +1,5 @@
 # Runbook for the learning project. Each target is one step in the current stage's runbook
-# (docs/stages/03-jobs.md). PROJECT defaults to the active gcloud project.
+# (docs/stages/04-public.md). PROJECT defaults to the active gcloud project.
 
 PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
 REGION  ?= us-central1
@@ -22,26 +22,32 @@ infra-init:      ## Download providers
 infra-plan:      ## Show what would change (needs gcloud auth and PROJECT). Uses the same variables as infra-apply.
 	$(TF) plan $(TF_VARS)
 
-infra-apply:     ## First apply: creates buckets, topics, trigger, Firestore and services. The services run a placeholder image.
+infra-apply:     ## Create or update the stack. On a fresh project the services run a placeholder image until make deploy.
 	$(TF) apply $(TF_VARS)
 
 ## Image and deploy
 image:           ## Build the shared app image in Cloud Build and push it to Artifact Registry
 	gcloud builds submit --project $(PROJECT) --config cloudbuild.yaml --substitutions _IMAGE=$(IMAGE) .
 
-deploy: image    ## Point all four services at the new image
+deploy: image    ## Point all five services at the new image
 	$(TF) apply $(TF_VARS) -var image=$(IMAGE)
 
 ## Run a job and check it
-upload:          ## Create a job through the API, then upload a synthetic test video with its policy. Prints the job ID.
-	uv run python scripts/upload.py --api $$($(TF) output -raw api_url)
+upload:          ## As a fresh test user, create a job through the gateway and upload a synthetic video. Prints JOB= OWNER=.
+	uv run python scripts/upload.py \
+	  --gateway $$($(TF) output -raw gateway_url) \
+	  --api-key $$($(TF) output -raw web_api_key) \
+	  --evals-sa $$($(TF) output -raw evals_service_account)
 
-verify:          ## Check a job's outputs (every cloud eval). Usage: make verify JOB=j-1234567890
-	@test -n "$(JOB)" || { echo "JOB is required: make verify JOB=<id printed by make upload>"; exit 1; }
-	TRANSCODE_API_URL=$$($(TF) output -raw api_url) \
+verify:          ## Run every cloud eval on a job. Usage: make verify JOB=j-… OWNER=eval-… (both printed by make upload)
+	@test -n "$(JOB)" -a -n "$(OWNER)" || { echo "usage: make verify JOB=… OWNER=… (printed by make upload)"; exit 1; }
+	TRANSCODE_GATEWAY_URL=$$($(TF) output -raw gateway_url) \
+	TRANSCODE_UI_URL=$$($(TF) output -raw ui_url) \
+	TRANSCODE_WEB_API_KEY=$$($(TF) output -raw web_api_key) \
+	TRANSCODE_EVALS_SA=$$($(TF) output -raw evals_service_account) \
 	TRANSCODE_RAW_BUCKET=$$($(TF) output -raw raw_bucket) \
 	TRANSCODE_WORK_BUCKET=$$($(TF) output -raw work_bucket) \
-	TRANSCODE_JOB_ID=$(JOB) uv run pytest -m cloud -v
+	TRANSCODE_JOB_ID=$(JOB) TRANSCODE_JOB_OWNER=$(OWNER) uv run pytest -m cloud -v
 
 test-cloud: verify ## Alias for verify
 

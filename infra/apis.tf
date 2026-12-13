@@ -17,6 +17,14 @@ locals {
     "storage.googleapis.com",
     "iam.googleapis.com",
     "billingbudgets.googleapis.com",
+    "identitytoolkit.googleapis.com", # Identity Platform: sign-in and ID tokens
+    "securetoken.googleapis.com",     # refreshes ID tokens in the browser
+    "firebase.googleapis.com",        # hosts the sign-in handler at {project}.firebaseapp.com
+    "apigateway.googleapis.com",
+    "servicemanagement.googleapis.com", # API Gateway configs are managed services
+    "servicecontrol.googleapis.com",
+    "apikeys.googleapis.com",
+    "iamcredentials.googleapis.com", # signJwt, for test users' custom tokens
   ]
 }
 
@@ -36,6 +44,12 @@ data "google_storage_project_service_account" "gcs" {
 
 locals {
   pubsub_agent = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+
+  # Cloud Run's deterministic URL. The API's CORS origin and the sign-in domains
+  # need the UI's address, and the UI needs the gateway, which needs the API.
+  # Computing it here breaks that cycle.
+  ui_host   = "transcode-ui-${data.google_project.current.number}.${var.region}.run.app"
+  ui_origin = "https://${local.ui_host}"
 }
 
 # The push identity signs the OIDC token on every Pub/Sub push, to the worker and the finalizer.
