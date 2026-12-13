@@ -32,28 +32,28 @@ paths:
     post:
       operationId: createJob
       responses:
-        "201": {description: The job and its upload policy}
-        "429": {description: Over a per-person limit}
+        "201": {description: "The job and its upload policy"}
+        "429": {description: "Over a per-person limit"}
     get:
       operationId: listJobs
       responses:
-        "200": {description: Your jobs, newest first}
+        "200": {description: "Your jobs, newest first"}
     options:
       operationId: preflightJobs
       security: []
       responses:
-        "200": {description: CORS preflight}
+        "200": {description: "CORS preflight"}
   /v1/jobs/{job_id}:
     parameters:
       - {name: job_id, in: path, required: true, type: string}
     get:
       operationId: getJob
       responses:
-        "200": {description: The job}
-        "304": {description: Unchanged since the ETag sent}
-        "404": {description: No such job of yours}
+        "200": {description: "The job"}
+        "304": {description: "Unchanged since the ETag sent"}
+        "404": {description: "No such job of yours"}
     options:
       operationId: preflightJob
       security: []
       responses:
-        "200": {description: CORS preflight}
+        "200": {description: "CORS preflight"}
