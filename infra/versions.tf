@@ -22,9 +22,16 @@ terraform {
   }
 }
 
+# Terraform acts as transcode-terraform, made once by make bootstrap. A service account
+# can add Firebase without the console, where a person must first accept Firebase's terms.
+locals {
+  terraform_sa = "transcode-terraform@${var.project_id}.iam.gserviceaccount.com"
+}
+
 provider "google" {
-  project = var.project_id
-  region  = var.region
+  project                     = var.project_id
+  region                      = var.region
+  impersonate_service_account = local.terraform_sa
 
   # Billing budgets need a quota project. Send this project with every request,
   # so the budget call does not fall back to the local ADC quota project.
@@ -32,8 +39,8 @@ provider "google" {
   billing_project       = var.project_id
 }
 
-# Reads who is running Terraform. The userinfo endpoint rejects the quota-project
-# header that user_project_override adds, so this provider leaves it off.
+# Reads the person running Terraform, not the account it acts as, so the person can make
+# test users. It also leaves off the quota-project header, which the userinfo endpoint rejects.
 provider "google" {
   alias   = "identity"
   project = var.project_id
@@ -41,8 +48,9 @@ provider "google" {
 }
 
 provider "google-beta" {
-  project               = var.project_id
-  region                = var.region
-  user_project_override = true
-  billing_project       = var.project_id
+  project                     = var.project_id
+  region                      = var.region
+  impersonate_service_account = local.terraform_sa
+  user_project_override       = true
+  billing_project             = var.project_id
 }

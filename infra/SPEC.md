@@ -6,7 +6,7 @@ One Terraform stack that runs the whole service on Google Cloud, and tears it al
 
 ```
 browser ──► transcode-ui (public: page and /config.js)
-   │ ID token from Identity Platform (Google sign-in)
+   │ ID token from Identity Platform (email-link sign-in)
    ▼
 API Gateway "transcode" ──► transcode-api ──► Firestore "transcode" (jobs)
    │ signed upload
@@ -22,7 +22,7 @@ raw bucket ──Eventarc──► transcode-splitter ──► topic transcode-
 
 - Five Cloud Run services, all from one image. `APP` picks which app runs. The three that run ffmpeg take one request per instance (2 vCPU, up to 600 s each). The API and UI take 80 at a time.
 - API Gateway checks every API call's ID token against Identity Platform, then calls the API as `transcode-gateway`. Its config is rendered from `openapi.yaml.tftpl`.
-- Identity Platform, with Firebase hosting the sign-in handler, signs people in with Google. A browser API key, limited to the sign-in APIs, identifies the project.
+- Identity Platform signs people in with one-time links it emails, with Firebase hosting the link handler. Passwords are off. A browser API key, limited to the sign-in APIs, identifies the project.
 - Two buckets. Raw holds uploads and work holds everything else. Both delete objects after 7 days. Raw accepts browser uploads from the UI's origin only.
 - A Firestore index on jobs by owner and creation time serves the job list and the limit check.
 - Each push subscription retries a failing message, then moves it to a dead-letter topic. A pull subscription on each dead-letter topic keeps those messages for 7 days, so they can be inspected.
@@ -56,11 +56,11 @@ Only the UI is public. Every other service accepts only callers with a valid ide
 
 ## Rollout
 
+Terraform acts as `transcode-terraform`, a service account that `make bootstrap` creates once per project with gcloud. It is Owner of the project and may manage budgets on its billing account, and the person running Terraform may act as it. The `identity` provider alone keeps the person's own credentials, to read their email.
+
 The first apply runs Google's placeholder image, because the registry must exist before an image can be pushed to it. `make deploy` then builds the image, tags it with the commit's short SHA, and points all four services at it. Commit before deploying, so the tag matches the code.
 
-Settings live in a gitignored `terraform.tfvars`, with `terraform.tfvars.example` as the template. The ones that matter are `project_id`, `region`, the per-service instance caps, `max_delivery_attempts` (default 5), the optional budget, and the Google OAuth client's ID and secret. Outputs give the gateway and UI URLs, the browser API key, the evals account, bucket names, service URLs and dead-letter subscriptions used by `make upload` and `make verify`.
-
-Google sign-in needs an OAuth client that only the console can make, and the client needs the UI's URL. So a fresh project applies once, makes the client by hand (`docs/stages/04-public.md`), puts its ID and secret in `terraform.tfvars`, and applies again. Until then Google sign-in is off; test users still work.
+Settings live in a gitignored `terraform.tfvars`, with `terraform.tfvars.example` as the template. The ones that matter are `project_id`, `region`, the per-service instance caps, `max_delivery_attempts` (default 5), and the optional budget. Outputs give the gateway and UI URLs, the browser API key, the evals account, bucket names, service URLs and dead-letter subscriptions used by `make upload` and `make verify`.
 
 ## When things go wrong
 
@@ -70,7 +70,8 @@ Google sign-in needs an OAuth client that only the console can make, and the cli
 - **The gateway answers 403 or 503 right after it's created.** Its managed service or invoker grant is still propagating. Wait a few minutes.
 - **Every call through the gateway is 401.** The token isn't an Identity Platform ID token for this project, or it expired after its hour.
 - **`make upload` fails signing a custom token.** Your grant on `transcode-evals` is still propagating, or gcloud is signed in as someone other than the person who applied.
-- **Sign-in fails with an unauthorized domain or redirect error.** Check the OAuth client's origin and redirect URI against the `ui_url` and `oauth_redirect_uri` outputs.
+- **Sign-in fails with `auth/unauthorized-domain`.** The page was opened on the UI's other run.app address. Open the `ui_url` output.
+- **Apply fails to impersonate `transcode-terraform`.** Run `make bootstrap`, or wait a minute for its grants to propagate.
 - **Making the UI public fails.** An organization policy forbids `allUsers`. A personal project has none.
 - **An upload returns `400 InvalidPolicyDocument`.** The file broke the upload policy: wrong key, type or size, or the policy expired. The response names the failed condition.
 - **A job stalls.** Pull the matching `*-dlq-hold` subscription, then read that service's logs.
@@ -87,6 +88,8 @@ Google sign-in needs an OAuth client that only the console can make, and the cli
 7. **The API signs as its own account.** Cloud Run has no key file, so signing goes through IAM.
 8. **The UI's URL is computed, not read.** The API and the sign-in domains need it, and the UI needs the gateway, which needs the API. Cloud Run's deterministic URL breaks the cycle.
 9. **Test users sign in with custom tokens.** The evals need real ID tokens without a browser. A role-less account signs them, and only the person who applies the stack may use it.
+10. **Terraform acts as a service account.** Firebase won't let a person add it to a project through the API until they accept its terms in the console. A service account has no such step, so the stack applies with no console steps.
+11. **Email-link sign-in.** Google sign-in needs an OAuth client, which no public API creates. Email links are configured entirely in Terraform.
 
 ## Checks
 

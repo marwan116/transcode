@@ -1,17 +1,20 @@
-// The web UI: Google sign-in, upload with the signed policy, then a list of your jobs and live progress.
+// The web UI: email-link sign-in, upload with the signed policy, then a list of your jobs and live progress.
 // Config comes from /config.js (window.TRANSCODE_CONFIG). Every API call carries the user's ID token.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut,
+  getAuth, isSignInWithEmailLink, onAuthStateChanged, sendSignInLinkToEmail, signInWithEmailLink, signOut,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-import { STAGES, isFinished, label, nextPollDelay } from "./logic.js";
+import {
+  STAGES, emailLinkSettings, isFinished, label, nextPollDelay, withoutSignInParams,
+} from "./logic.js";
 
 const config = window.TRANSCODE_CONFIG;
 const auth = getAuth(initializeApp(config.firebase));
 const $ = (id) => document.getElementById(id);
 const MAX_BYTES = 2 * 1024 ** 3;
+const EMAIL_KEY = "transcode.signInEmail"; // kept from asking for a link until it's opened
 
 let watching = null; // { jobId, etag, startedAt, timer } for the job shown in detail
 
@@ -30,9 +33,40 @@ async function failure(response) {
 
 // ---------------------------------------------------------------- sign-in
 
-$("sign-in").addEventListener("click", () =>
-  signInWithPopup(auth, new GoogleAuthProvider()).catch((e) => showError(e.message)));
+// Two visits: the form asks Identity Platform to email a link, and opening the link signs in.
+const openedFromLink = isSignInWithEmailLink(auth, location.href);
+
+$("sign-in").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showError("");
+  const email = $("sign-in-email").value.trim();
+  try {
+    if (openedFromLink) return await finishSignIn(email);
+    await sendSignInLinkToEmail(auth, email, emailLinkSettings(location.origin));
+    localStorage.setItem(EMAIL_KEY, email);
+    $("sign-in-status").textContent = `Check ${email} for a sign-in link, and open it in this browser.`;
+  } catch (err) {
+    showError(err.message);
+  }
+});
 $("sign-out").addEventListener("click", () => signOut(auth));
+
+async function finishSignIn(email) {
+  await signInWithEmailLink(auth, email, location.href);
+  localStorage.removeItem(EMAIL_KEY);
+  history.replaceState(null, "", withoutSignInParams(location.href));
+}
+
+// The link proves the inbox, and the address must match it. Asked again if the link opens in another browser.
+if (openedFromLink) {
+  const email = localStorage.getItem(EMAIL_KEY);
+  if (email) {
+    finishSignIn(email).catch((e) => showError(e.message));
+  } else {
+    $("sign-in-button").textContent = "Finish signing in";
+    $("sign-in-status").textContent = "Enter the email address the link was sent to.";
+  }
+}
 
 onAuthStateChanged(auth, (user) => {
   $("signed-out").hidden = !!user;

@@ -4,14 +4,14 @@ Status: design. This doc is the spec for Stage 4 until it's built. Each componen
 
 ## Goal
 
-Anyone with a Google account can open a web page, sign in, upload a video, watch it progress and download the results. Each person sees only their own jobs, and limits keep one person from running up the bill.
+Anyone with an email address can open a web page, sign in, upload a video, watch it progress and download the results. Each person sees only their own jobs, and limits keep one person from running up the bill.
 
 ## What changes
 
 ```
 Stage 3                                    Stage 4
 -------                                    -------
-you call the API with your gcloud token    browser signs in with Google (Identity Platform)
+you call the API with your gcloud token    browser signs in with an emailed link (Identity Platform)
                                            and calls API Gateway with its ID token        NEW
 API is private; the Owner may call it      API is private; only the gateway may call it   CHANGED
 jobs have no owner                         jobs have an owner; others' jobs are 404       CHANGED
@@ -25,7 +25,7 @@ The pipeline behind the API (splitter, worker, finalizer) doesn't change.
 
 ## In scope
 
-- Google sign-in through Identity Platform, the Firebase Auth backend.
+- Email-link sign-in through Identity Platform, the Firebase Auth backend: no passwords, and no OAuth client.
 - API Gateway in front of the API, checking each request's ID token.
 - Job ownership and listing in the API.
 - Per-person limits on job creation.
@@ -39,7 +39,7 @@ Rate limits on status polls, a cap on video length, choosing renditions per job,
 ## How a request is trusted
 
 ```
-browser ──Google sign-in──► Identity Platform ──► ID token (1 h, auto-refreshed)
+browser ──email-link sign-in──► Identity Platform ──► ID token (1 h, auto-refreshed)
 browser ──Bearer ID token──► API Gateway
           gateway checks the token's signature, issuer and audience; else 401
           gateway ──its own identity token──► transcode-api (Cloud Run)
@@ -72,7 +72,7 @@ The check and the job creation happen in one Firestore transaction on a per-pers
 
 A small static app (HTML, CSS, JavaScript, no build step), served by a public Cloud Run service from the shared image (`APP=ui`). It loads the Firebase Auth SDK, and gets its config (gateway URL, Firebase web config) from the server at `/config.js`. All of it is public by design.
 
-- **Sign in** with Google. The page shows the limits before sign-in.
+- **Sign in** with a one-time link emailed to you. The page shows the limits before sign-in.
 - **New job:** pick or drop a file. The browser checks the type and size as a courtesy; the server checks again.
 - **Your jobs:** newest first, each with its stage and a progress bar.
 - **Job:** stage, percent, download links once done, and the error if it failed.
@@ -81,7 +81,7 @@ The browser uploads straight to Cloud Storage with the signed policy, so the raw
 
 ## Test users
 
-Scripts and cloud evals can't click through Google sign-in. Instead they mint a custom token for a made-up user ID, signed by the `transcode-evals` service account through IAM. They trade it at Identity Platform for a normal ID token. To the gateway and the API, that user looks like anyone else.
+Scripts and cloud evals can't open an emailed link. Instead they mint a custom token for a made-up user ID, signed by the `transcode-evals` service account through IAM. They trade it at Identity Platform for a normal ID token. To the gateway and the API, that user looks like anyone else.
 
 The person running Terraform may sign as `transcode-evals`; the stack grants this to the identity that applies it. Each eval run uses fresh user IDs, so runs never hit each other's limits.
 
@@ -89,9 +89,9 @@ The person running Terraform may sign as `transcode-evals`; the stack grants thi
 
 - **APIs:** Identity Platform, Firebase, API Gateway (with Service Management and Service Control), API Keys.
 - **Provider:** `google-beta`, for API Gateway and Firebase.
-- **Firebase** on the project, which provides the sign-in handler at `{project}.firebaseapp.com`.
+- **Firebase** on the project, which provides the sign-in link handler at `{project}.firebaseapp.com`.
 - **Identity Platform:**
-  - The Google provider, with an OAuth client ID and secret from `terraform.tfvars`.
+  - Email-link sign-in, with passwords off.
   - Authorized domains: the UI's host and `{project}.firebaseapp.com`.
 - **A browser API key,** restricted to the Identity Platform APIs.
 - **API Gateway:**
@@ -101,27 +101,17 @@ The person running Terraform may sign as `transcode-evals`; the stack grants thi
 - **CORS on the raw bucket** for the UI's origin.
 - **The `transcode-evals` service account,** with token creation granted to the operator.
 - **Outputs:** `gateway_url`, `ui_url`, `web_api_key`.
+- **Terraform's own account,** `transcode-terraform`, made once by `make bootstrap`. Both providers act as it.
 
-## The manual steps
+## Bootstrap (once per project)
 
-**Before the first apply: add Firebase in the console.** With a user account, the Firebase API refuses to add Firebase (`403 The caller does not have permission`) until that account accepts the Firebase terms, and only the console asks for them. Once per project:
+Terraform acts as a service account, `transcode-terraform`, not as you. `make bootstrap` creates it with gcloud and grants:
 
-1. In the Firebase console, add Firebase to the existing Google Cloud project, accept the terms, and leave Google Analytics off.
-2. Import it, so Terraform manages it instead of creating it:
-   `terraform -chdir=infra import -var project_id=… -var region=… google_firebase_project.default projects/…`
+- Owner on the project.
+- `roles/billing.costsManager` on the project's billing account, for the budget.
+- You, the right to act as it (Service Account Token Creator).
 
-**After the first apply: the Google sign-in client.** Terraform can't create a Google sign-in client for outside users, so the runbook includes these console steps, done once per project:
-
-1. **OAuth consent screen:**
-   - Choose External, with only the basic scopes: email, profile and openid.
-   - Set it to "In production". In testing mode, only listed test users can sign in.
-   - Basic scopes need no Google review.
-2. **OAuth client** of type "Web application":
-   - Authorized JavaScript origin: the `ui_url` output.
-   - Redirect URI: `https://{project}.firebaseapp.com/__/auth/handler`.
-3. **Put the client ID and secret** in `terraform.tfvars` as `google_oauth_client_id` and `google_oauth_client_secret`. Then apply again.
-
-The UI's URL only exists after the first apply, so a fresh project applies once without the client and once with it. Without a client, Google sign-in is off but everything else works, test users included.
+Nothing else happens outside Terraform. There are no console steps.
 
 ## Evals (gate)
 
@@ -133,10 +123,10 @@ Written first, failing, before the code.
 | 6th job in an hour → `429` `too_many_jobs` with `Retry-After`; 3rd active job → `429` `too_many_active_jobs`; an expired, never-uploaded job doesn't count | `evals/test_limits.py`, `evals/test_jobs_store.py`, `evals/test_api_app.py` | locally |
 | CORS preflight from the UI origin is allowed, from another origin it isn't | `evals/test_api_app.py` | locally |
 | UI serves the page and a `/config.js` built from its environment | `evals/test_ui_app.py` | locally |
-| Every job status has a UI label; the polling schedule backs off and honours `Retry-After` | `evals/ui/*.test.mjs` (`node --test`) | locally |
+| Every job status has a UI label; the polling schedule backs off and honours `Retry-After`; a sign-in link returns to the UI and the page drops its one-time parameters | `evals/ui/*.test.mjs` (`node --test`) | locally |
 | Through the gateway: no token → `401`; a test user's job reaches `DONE` with working links; a second user gets `404` on it and doesn't see it in their list; a third active job → `429` | `evals/test_public_cloud.py` | `make verify` |
 | A browser preflight from the UI's origin passes the gateway | `evals/test_public_cloud.py` | `make verify` |
-| In a browser: sign in with Google, upload a video, watch it reach `DONE`, download an output | by hand | gate |
+| In a browser: sign in with an emailed link, upload a video, watch it reach `DONE`, download an output | by hand | gate |
 
 The Stage 1–3 cloud evals keep running on the same job.
 
@@ -144,15 +134,14 @@ The Stage 1–3 cloud evals keep running on the same job.
 
 ```bash
 make test                      # 1. local evals (pytest and node)
-make infra-init                # 2. download the google-beta provider,
-                               #    then add Firebase and import it (the manual steps)
-make infra-plan                # 3. read the plan
-make infra-apply               # 4. the UI and gateway come up, Google sign-in still off
-                               # 5. the sign-in client (the manual steps), then make infra-apply again
+make bootstrap                 # 2. once per project: the account Terraform acts as
+make infra-init                # 3. download the google-beta provider
+make infra-plan                # 4. read the plan
+make infra-apply               # 5. everything, sign-in included
 make deploy                    # 6. one image, five services
 make upload                    # 7. as a fresh test user, through the gateway; prints JOB=… OWNER=…
 make verify JOB=… OWNER=…      # 8. cloud evals
-                               # 9. open the ui_url output in a browser and try it
+                               # 9. open the ui_url output in a browser and sign in with your email
 make teardown                  # 10. when done
 ```
 
@@ -160,13 +149,15 @@ make teardown                  # 10. when done
 
 - **CORS through the gateway** follows docs written for its sibling, Cloud Endpoints. The preflight cloud eval checks it on the real gateway.
 - **Gateway configs can't change in place.** Each change creates a new config before the old one is removed (`create_before_destroy`, a name prefix).
-- **Sign-in handler.** The popup flow depends on Firebase serving `{project}.firebaseapp.com/__/auth/handler` once Firebase is on the project. The browser check at the gate catches it if not.
-- **Teardown keeps some things.** Firebase and Identity Platform stay enabled on the project after teardown, and the OAuth client is console-made, so it stays too. None of them costs anything while unused.
+- **Sign-in links.** A link opens Firebase's handler at `{project}.firebaseapp.com`, which returns to the UI. Links come from `noreply@{project}.firebaseapp.com` and may land in spam. The browser check at the gate catches a broken link.
+- **Anyone can ask for a link to any address.** Identity Platform caps how many sign-in emails a project sends a day, which bounds the abuse.
+- **Teardown keeps some things.** Firebase and Identity Platform stay enabled on the project after teardown, and `transcode-terraform` stays because bootstrap made it. None of them costs anything while unused.
 
 ## Decisions
 
 1. **API Gateway checks identity, not the app.** Auth lives in one place outside the code, and the API stays private.
-2. **Google sign-in with documented console steps.** It's the sign-in people expect. The steps are small, once per project, and written down: adding Firebase, and the sign-in client.
+2. **Email-link sign-in, so the whole stack is Terraform.** Google sign-in needs an OAuth client, and no public API creates one; the IAP OAuth Admin API shut down in March 2026. Email links need nothing outside Terraform and store no passwords. The cost is a trip to the inbox when signing in on a new browser.
 3. **The UI runs on Cloud Run from the shared image.** It needs no new tooling, and it deploys and tears down with everything else.
 4. **Limits live in the API, in Firestore.** The gateway can't count per person without a shared store. Firestore keeps the project at zero cost when idle.
 5. **Test users from custom tokens.** Automated checks go through the real gateway with real ID tokens, with no passwords anywhere and no browser.
+6. **Terraform acts as a service account.** Firebase refuses to be added by a person who hasn't accepted its terms in the console. A service account has no such step. Acting as it also keeps every change on one identity, separate from the person.

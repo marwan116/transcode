@@ -7,8 +7,9 @@ TAG     ?= $(shell git rev-parse --short HEAD)
 TF      := terraform -chdir=infra
 IMAGE   := $(REGION)-docker.pkg.dev/$(PROJECT)/transcode/app:$(TAG)
 TF_VARS := -var project_id=$(PROJECT) -var region=$(REGION)
+TF_SA   := transcode-terraform@$(PROJECT).iam.gserviceaccount.com
 
-.PHONY: test test-cloud infra-init infra-plan infra-apply image deploy upload verify teardown
+.PHONY: test test-cloud bootstrap infra-init infra-plan infra-apply image deploy upload verify teardown
 
 ## Local
 test:            ## Run the local evals (no GCP needed): pytest, then the UI's browser logic in node
@@ -16,6 +17,20 @@ test:            ## Run the local evals (no GCP needed): pytest, then the UI's b
 	node --test 'evals/ui/*.test.mjs'
 
 ## Infrastructure (Terraform)
+bootstrap:       ## Once per project: create transcode-terraform, the account Terraform acts as. Safe to rerun.
+	gcloud services enable iam.googleapis.com iamcredentials.googleapis.com cloudresourcemanager.googleapis.com \
+	  serviceusage.googleapis.com cloudbilling.googleapis.com --project $(PROJECT)
+	gcloud iam service-accounts describe $(TF_SA) --project $(PROJECT) >/dev/null 2>&1 || \
+	  gcloud iam service-accounts create transcode-terraform --project $(PROJECT) --display-name "Terraform (make infra-*)"
+	gcloud projects add-iam-policy-binding $(PROJECT) --member serviceAccount:$(TF_SA) \
+	  --role roles/owner --condition None >/dev/null
+	gcloud iam service-accounts add-iam-policy-binding $(TF_SA) --project $(PROJECT) \
+	  --member user:$$(gcloud config get-value account) --role roles/iam.serviceAccountTokenCreator >/dev/null
+	@# The budget lives on the billing account, outside the project, so it needs its own grant.
+	billing=$$(gcloud billing projects describe $(PROJECT) --format 'value(billingAccountName)'); \
+	  test -z "$$billing" || gcloud billing accounts add-iam-policy-binding $${billing#billingAccounts/} \
+	  --member serviceAccount:$(TF_SA) --role roles/billing.costsManager >/dev/null
+
 infra-init:      ## Download providers
 	$(TF) init
 

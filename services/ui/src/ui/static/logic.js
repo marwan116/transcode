@@ -1,4 +1,4 @@
-// Browser logic with no DOM: status labels and the polling schedule.
+// Browser logic with no DOM: status labels, the polling schedule and email-link sign-in.
 // Tested with node (evals/ui/logic.test.mjs); app.js does the rendering.
 
 export const POLL_FAST_MS = 2000;
@@ -29,4 +29,18 @@ export function isFinished(status) {
 export function nextPollDelay(elapsedMs, retryAfterS = 0) {
   const scheduled = elapsedMs < SLOW_AFTER_MS ? POLL_FAST_MS : POLL_SLOW_MS;
   return Math.max(scheduled, retryAfterS * 1000);
+}
+
+// Query parameters an email sign-in link carries. They are one-time, so the page drops them once used.
+const SIGN_IN_PARAMS = ["apiKey", "oobCode", "mode", "continueUrl", "lang", "tenantId"];
+
+// Where a sign-in link returns (the UI's root), and that this page, not Firebase's handler, finishes sign-in.
+export function emailLinkSettings(origin) {
+  return { url: `${origin}/`, handleCodeInApp: true };
+}
+
+export function withoutSignInParams(href) {
+  const url = new URL(href);
+  for (const key of SIGN_IN_PARAMS) url.searchParams.delete(key);
+  return url.toString();
 }

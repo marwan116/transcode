@@ -1,5 +1,5 @@
-# Sign-in: Firebase hosts the sign-in handler, Identity Platform issues ID tokens,
-# and the browser API key lets the UI and test users call it.
+# Sign-in: Identity Platform emails one-time sign-in links and issues ID tokens,
+# Firebase hosts the link handler, and the browser API key lets the UI and test users call it.
 
 resource "google_firebase_project" "default" {
   provider   = google-beta
@@ -10,21 +10,18 @@ resource "google_firebase_project" "default" {
 resource "google_identity_platform_config" "default" {
   project = var.project_id
 
-  # Where sign-in may start and return: the UI, and Firebase's handler.
+  # Where a sign-in link may return: the UI, and Firebase's handler.
   authorized_domains = [local.ui_host, "${var.project_id}.firebaseapp.com"]
 
+  # Email link only: no passwords stored, and no OAuth client, which only the console can make.
+  sign_in {
+    email {
+      enabled           = true
+      password_required = false
+    }
+  }
+
   depends_on = [google_firebase_project.default]
-}
-
-# Off until the OAuth client exists: it needs the UI's URL, so it's made by hand after the first apply.
-resource "google_identity_platform_default_supported_idp_config" "google" {
-  count         = var.google_oauth_client_id != "" ? 1 : 0
-  enabled       = true
-  idp_id        = "google.com"
-  client_id     = var.google_oauth_client_id
-  client_secret = var.google_oauth_client_secret
-
-  depends_on = [google_identity_platform_config.default]
 }
 
 # Public by design: it identifies the project to Identity Platform and unlocks nothing else.

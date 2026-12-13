@@ -21,7 +21,12 @@
       <li>5 new videos an hour, 20 a day, 2 in progress at a time</li>
       <li>Results are deleted after 7 days</li>
     </ul>
-    <button id="sign-in" class="primary">Sign in with Google</button>
+    <form id="sign-in" class="sign-in" aria-label="Sign in">
+      <label for="sign-in-email">Email</label>
+      <input id="sign-in-email" type="email" autocomplete="email" required>
+      <button id="sign-in-button" class="primary">Email me a sign-in link</button>
+      <p id="sign-in-status" class="note" role="status"></p>
+    </form>
   </section>
 
   <section id="signed-in" hidden>

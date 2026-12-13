@@ -39,7 +39,7 @@ output "gateway_url" {
 }
 
 output "ui_url" {
-  description = "Open this in a browser. Also the OAuth client's authorized JavaScript origin."
+  description = "Open this in a browser. Sign-in links and CORS allow only this address."
   value       = local.ui_origin
 }
 
@@ -54,7 +54,3 @@ output "evals_service_account" {
   value       = google_service_account.evals.email
 }
 
-output "oauth_redirect_uri" {
-  description = "The OAuth client's authorized redirect URI (the sign-in client manual step)."
-  value       = "https://${var.project_id}.firebaseapp.com/__/auth/handler"
-}

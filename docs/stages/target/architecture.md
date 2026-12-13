@@ -56,7 +56,7 @@ Built on Cloud Run and Pub/Sub. Scales to zero, so an idle project costs close t
 
 ## Decisions
 
-1. **Identity: Firebase Auth, Google sign-in only.** Outside users need an account without a GCP role. Firebase issues the ID token the gateway verifies. No passwords are stored.
+1. **Identity: Firebase Auth, email-link sign-in.** Outside users need an account without a GCP role. Firebase issues the ID token the gateway verifies. No passwords are stored, and no OAuth client is needed, so Terraform configures all of it.
 2. **Gateway authenticates; the API rate-limits per user.** Per-user counters need shared state. Firestore keeps it scale-to-zero. Redis would move the limit to the edge at a monthly floor. See the gateway spec for the options.
 3. **Uploads bypass the gateway.** The browser POSTs to GCS with a signed policy. Bytes never pass through Cloud Run, so the cost is storage, not compute.
 4. **Polling, not push, for progress.** The UI polls `GET /v1/jobs/{id}` with ETags, so most polls return `304`. Server-sent events can replace it later.
