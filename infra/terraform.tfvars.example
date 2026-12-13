@@ -6,7 +6,7 @@ region     = "us-central1"
 image = ""
 
 # Google sign-in: create the OAuth client in the console after the first apply
-# (docs/stages/04-public.md, "The one manual step"), then fill these and apply again.
+# (docs/stages/04-public.md, "The manual steps"), then fill these and apply again.
 google_oauth_client_id     = ""
 google_oauth_client_secret = ""
 

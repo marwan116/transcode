@@ -54,6 +54,6 @@ output "evals_service_account" {
 }
 
 output "oauth_redirect_uri" {
-  description = "The OAuth client's authorized redirect URI (the one manual step)."
+  description = "The OAuth client's authorized redirect URI (the sign-in client manual step)."
   value       = "https://${var.project_id}.firebaseapp.com/__/auth/handler"
 }

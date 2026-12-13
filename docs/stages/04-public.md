@@ -102,9 +102,15 @@ The person running Terraform may sign as `transcode-evals`; the stack grants thi
 - **The `transcode-evals` service account,** with token creation granted to the operator.
 - **Outputs:** `gateway_url`, `ui_url`, `web_api_key`.
 
-## The one manual step
+## The manual steps
 
-Terraform can't create a Google sign-in client for outside users, so the runbook includes these console steps, done once per project:
+**Before the first apply: add Firebase in the console.** With a user account, the Firebase API refuses to add Firebase (`403 The caller does not have permission`) until that account accepts the Firebase terms, and only the console asks for them. Once per project:
+
+1. In the Firebase console, add Firebase to the existing Google Cloud project, accept the terms, and leave Google Analytics off.
+2. Import it, so Terraform manages it instead of creating it:
+   `terraform -chdir=infra import -var project_id=… -var region=… google_firebase_project.default projects/…`
+
+**After the first apply: the Google sign-in client.** Terraform can't create a Google sign-in client for outside users, so the runbook includes these console steps, done once per project:
 
 1. **OAuth consent screen:**
    - Choose External, with only the basic scopes: email, profile and openid.
@@ -138,10 +144,11 @@ The Stage 1–3 cloud evals keep running on the same job.
 
 ```bash
 make test                      # 1. local evals (pytest and node)
-make infra-init                # 2. download the google-beta provider
+make infra-init                # 2. download the google-beta provider,
+                               #    then add Firebase and import it (the manual steps)
 make infra-plan                # 3. read the plan
 make infra-apply               # 4. the UI and gateway come up, Google sign-in still off
-                               # 5. the manual step above, then make infra-apply again
+                               # 5. the sign-in client (the manual steps), then make infra-apply again
 make deploy                    # 6. one image, five services
 make upload                    # 7. as a fresh test user, through the gateway; prints JOB=… OWNER=…
 make verify JOB=… OWNER=…      # 8. cloud evals
@@ -159,7 +166,7 @@ make teardown                  # 10. when done
 ## Decisions
 
 1. **API Gateway checks identity, not the app.** Auth lives in one place outside the code, and the API stays private.
-2. **Google sign-in with one documented console step.** It's the sign-in people expect. The manual step is small, once per project, and written down.
+2. **Google sign-in with documented console steps.** It's the sign-in people expect. The steps are small, once per project, and written down: adding Firebase, and the sign-in client.
 3. **The UI runs on Cloud Run from the shared image.** It needs no new tooling, and it deploys and tears down with everything else.
 4. **Limits live in the API, in Firestore.** The gateway can't count per person without a shared store. Firestore keeps the project at zero cost when idle.
 5. **Test users from custom tokens.** Automated checks go through the real gateway with real ID tokens, with no passwords anywhere and no browser.
