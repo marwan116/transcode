@@ -20,9 +20,11 @@ resource "google_api_gateway_api" "transcode" {
 }
 
 # Each gateway API is also a managed service, which must be enabled before the gateway serves it.
+# The service exists only once a config is rolled out, so enable it after the config.
 resource "google_project_service" "gateway_managed_service" {
   service            = google_api_gateway_api.transcode.managed_service
   disable_on_destroy = false
+  depends_on         = [google_api_gateway_api_config.transcode]
 }
 
 # Configs can't change in place: a new one is made, the gateway moves to it, then the old one goes.
