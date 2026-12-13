@@ -22,8 +22,13 @@ bootstrap:       ## Once per project: create transcode-terraform, the account Te
 	  serviceusage.googleapis.com cloudbilling.googleapis.com --project $(PROJECT)
 	gcloud iam service-accounts describe $(TF_SA) --project $(PROJECT) >/dev/null 2>&1 || \
 	  gcloud iam service-accounts create transcode-terraform --project $(PROJECT) --display-name "Terraform (make infra-*)"
-	gcloud projects add-iam-policy-binding $(PROJECT) --member serviceAccount:$(TF_SA) \
-	  --role roles/owner --condition None >/dev/null
+	@# A new account takes up to a minute to be visible to IAM, so the first grant retries.
+	for try in 1 2 3 4 5 6 7 8 9 10 11 12; do \
+	  gcloud projects add-iam-policy-binding $(PROJECT) --member serviceAccount:$(TF_SA) \
+	    --role roles/owner --condition None >/dev/null 2>&1 && break; \
+	  test $$try = 12 && { echo "granting Owner to $(TF_SA) failed; rerun make bootstrap"; exit 1; }; \
+	  echo "waiting for $(TF_SA) to propagate…"; sleep 5; \
+	done
 	gcloud iam service-accounts add-iam-policy-binding $(TF_SA) --project $(PROJECT) \
 	  --member user:$$(gcloud config get-value account) --role roles/iam.serviceAccountTokenCreator >/dev/null
 	@# The budget lives on the billing account, outside the project, so it needs its own grant.
