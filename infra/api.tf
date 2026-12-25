@@ -59,10 +59,6 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       env {
-        name  = "APP"
-        value = "api"
-      }
-      env {
         name  = "FIRESTORE_DATABASE"
         value = google_firestore_database.jobs.name
       }
@@ -81,5 +77,15 @@ resource "google_cloud_run_v2_service" "api" {
     }
   }
 
+
+  # The release pipeline sets the image and the traffic split (docs/stages/05-delivery/environments.md).
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      traffic,
+      client,
+      client_version,
+    ]
+  }
   depends_on = [google_project_service.apis]
 }

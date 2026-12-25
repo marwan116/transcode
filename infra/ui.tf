@@ -33,10 +33,6 @@ resource "google_cloud_run_v2_service" "ui" {
       }
 
       env {
-        name  = "APP"
-        value = "ui"
-      }
-      env {
         name  = "GATEWAY_URL"
         value = "https://${google_api_gateway_gateway.transcode.default_hostname}"
       }
@@ -55,6 +51,16 @@ resource "google_cloud_run_v2_service" "ui" {
     }
   }
 
+
+  # The release pipeline sets the image and the traffic split (docs/stages/05-delivery/environments.md).
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      traffic,
+      client,
+      client_version,
+    ]
+  }
   depends_on = [google_project_service.apis]
 }
 

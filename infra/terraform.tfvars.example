@@ -2,8 +2,6 @@
 project_id = "your-learning-project-id"
 region     = "us-central1"
 
-# Leave empty: make deploy passes the built image.
-image = ""
 
 # Set to enable the monthly budget alert.
 billing_account_id = ""
