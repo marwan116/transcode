@@ -55,5 +55,10 @@ data "google_client_openid_userinfo" "operator" {
 resource "google_service_account_iam_member" "operator_signs_as_evals" {
   service_account_id = google_service_account.evals.name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "user:${data.google_client_openid_userinfo.operator.email}"
+  # The operator is a person on a laptop, or a service account in the pipeline.
+  member = "${endswith(local.operator, ".gserviceaccount.com") ? "serviceAccount" : "user"}:${local.operator}"
+}
+
+locals {
+  operator = data.google_client_openid_userinfo.operator.email
 }

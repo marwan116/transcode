@@ -1,0 +1,183 @@
+# Release (docs/stages/05-delivery/cd.md): on every merge to main, build each affected service
+# once, deploy those digests to staging and run the cloud evals, then, after approval, roll them
+# into production in canary steps that roll back on their own.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # every job signs in to Google Cloud through Workload Identity Federation
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.8"
+  TERRAFORM_VERSION: "1.17.3"
+  REGION: ${{ vars.REGION }}
+  OPS_PROJECT: ${{ vars.OPS_PROJECT }}
+  REGISTRY: ${{ vars.REGION }}-docker.pkg.dev/${{ vars.OPS_PROJECT }}/transcode
+
+jobs:
+  affected:
+    runs-on: ubuntu-24.04
+    outputs:
+      services: ${{ steps.affected.outputs.services }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - id: affected
+        run: |
+          services=$(uv run --no-project python scripts/affected.py "${{ github.event.before }}" "${{ github.sha }}")
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "affected: ${services:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+  # One build per affected service, tagged with the commit. release.json records each digest;
+  # every later step deploys from it, so production can only run what staging ran.
+  build:
+    needs: affected
+    if: needs.affected.outputs.services != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_CI_BUILDER }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: build, check and push
+        run: |
+          gcloud builds submit --project "$OPS_PROJECT" --config cloudbuild.yaml \
+            --service-account "projects/$OPS_PROJECT/serviceAccounts/transcode-cloud-build@$OPS_PROJECT.iam.gserviceaccount.com" \
+            --gcs-source-staging-dir "gs://$OPS_PROJECT-build-source/source" \
+            --substitutions "_REPO=$REGISTRY,_TAG=${{ github.sha }},_SERVICES=${{ needs.affected.outputs.services }}" .
+      - name: record digests
+        run: |
+          images="{}"
+          for s in ${{ needs.affected.outputs.services }}; do
+            digest=$(gcloud artifacts docker images describe "$REGISTRY/$s:${{ github.sha }}" \
+              --project "$OPS_PROJECT" --format 'value(image_summary.digest)')
+            images=$(jq -c --arg s "$s" --arg d "$digest" '. + {($s): $d}' <<< "$images")
+          done
+          jq -n --arg registry "$REGISTRY" --argjson images "$images" \
+            '{registry: $registry, images: $images}' | tee release.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release.json
+
+  staging:
+    needs: [affected, build]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    environment: staging
+    env:
+      PROJECT: ${{ vars.STAGING_PROJECT }}
+      TF_VAR_billing_account_id: ${{ secrets.BILLING_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_TF_STAGING }}
+      - name: terraform apply
+        run: |
+          terraform -chdir=infra init -input=false \
+            -backend-config=bucket=$OPS_PROJECT-tfstate -backend-config=prefix=env/staging
+          terraform -chdir=infra apply -input=false -auto-approve \
+            -var-file=env/staging.tfvars -var project_id=$PROJECT -var region=$REGION
+      - if: needs.build.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - if: needs.build.result == 'success'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_DEPLOYER }}
+      - if: needs.build.result == 'success'
+        name: deploy at 100%
+        run: uv run python scripts/rollout.py --project $PROJECT --region $REGION --release release.json
+      # The cloud evals act as tf-staging: Terraform grants its caller the right to make test users.
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_TF_STAGING }}
+      - name: cloud evals
+        run: |
+          out() { terraform -chdir=infra output -raw "$1"; }
+          echo "::add-mask::$(out web_api_key)"
+          export TRANSCODE_GATEWAY_URL=$(out gateway_url) TRANSCODE_UI_URL=$(out ui_url) \
+            TRANSCODE_WEB_API_KEY=$(out web_api_key) TRANSCODE_EVALS_SA=$(out evals_service_account) \
+            TRANSCODE_RAW_BUCKET=$(out raw_bucket) TRANSCODE_WORK_BUCKET=$(out work_bucket)
+          uv sync --locked
+          eval "export $(uv run python scripts/upload.py --gateway "$TRANSCODE_GATEWAY_URL" \
+            --api-key "$TRANSCODE_WEB_API_KEY" --evals-sa "$TRANSCODE_EVALS_SA" | tail -1)"
+          TRANSCODE_JOB_ID=$JOB TRANSCODE_JOB_OWNER=$OWNER uv run pytest -m cloud -v
+
+  production:
+    needs: [build, staging]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-24.04
+    environment: production # requires an approval; accepts deployments from main only
+    timeout-minutes: 330 # 5 services x 2 steps x up to 3 windows of 10 min, plus the apply
+    env:
+      PROJECT: ${{ vars.PRODUCTION_PROJECT }}
+      TF_VAR_billing_account_id: ${{ secrets.BILLING_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_TF_PRODUCTION }}
+      - name: terraform apply
+        run: |
+          terraform -chdir=infra init -input=false \
+            -backend-config=bucket=$OPS_PROJECT-tfstate -backend-config=prefix=env/production
+          terraform -chdir=infra apply -input=false -auto-approve \
+            -var-file=env/production.tfvars -var project_id=$PROJECT -var region=$REGION
+          terraform -chdir=infra output -json dead_letter_subscriptions \
+            | jq -r '.[] | "--dead-letter=" + .' > dead-letters.txt
+      - if: needs.build.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - if: needs.build.result == 'success'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_DEPLOYER }}
+      - if: needs.build.result == 'success'
+        name: canary 10% -> 50% -> 100%
+        run: |
+          uv run python scripts/rollout.py --project $PROJECT --region $REGION --release release.json \
+            --steps 10,50 --window 600 $(cat dead-letters.txt)
+      - if: needs.build.result == 'success'
+        name: production runs the staging digests
+        run: uv run python scripts/verify_rollout.py digests --project $PROJECT --region $REGION --release release.json

@@ -1,0 +1,19 @@
+# Bootstrap (ops project)
+
+Applied once, by a person with rights on the billing account. It makes the `ops`, `staging` and `production` projects, the shared registry, the Terraform state bucket and the CI identities. See [environments.md](../../docs/stages/05-delivery/environments.md).
+
+```bash
+cd infra/bootstrap
+cp bootstrap.tfvars.example bootstrap.tfvars      # fill in; gitignored
+terraform init
+terraform apply -var-file=bootstrap.tfvars         # 1. make everything, with local state
+
+mv backend.tf.example backend.tf                   # 2. move this state into the new bucket
+terraform init -migrate-state -backend-config=bucket=$(terraform output -raw state_bucket)
+```
+
+Then:
+
+3. Set the GitHub repository variables from `terraform output` (names in `outputs.tf`), plus `OPS_PROJECT`, `STAGING_PROJECT`, `PRODUCTION_PROJECT` and `REGION`.
+4. Move `dev`'s state into the bucket: `make infra-init ENV=dev MIGRATE=1` from the repo root.
+5. Apply `staging` and `production` once from the pipeline (or by hand as `tf-staging`, `tf-production`).

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "docker:pinDigests"],
+  "schedule": ["before 6am on monday"],
+  "timezone": "Etc/UTC",
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "vulnerabilityAlerts": { "schedule": ["at any time"], "labels": ["security"] },
+  "packageRules": [
+    { "matchPackageNames": ["google-cloud-*", "google-auth", "google-api-core"], "groupName": "google cloud clients" },
+    { "matchPackageNames": ["fastapi", "starlette", "uvicorn"], "groupName": "web stack" },
+    { "matchManagers": ["terraform"], "groupName": "terraform providers" },
+    { "matchManagers": ["github-actions"], "groupName": "ci actions" },
+    {
+      "matchPackageNames": ["astral-sh/uv", "astral-sh/setup-uv", "uv", "uv_build", "ghcr.io/astral-sh/uv"],
+      "groupName": "uv"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The uv version the workflows install",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": ["UV_VERSION: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "astral-sh/uv",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "The Terraform version the workflows install",
+      "managerFilePatterns": ["/^\\.github/workflows/.+\\.yml$/"],
+      "matchStrings": ["TERRAFORM_VERSION: \"(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "hashicorp/terraform",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The Dockerfile's base image, pinned in an ARG",
+      "managerFilePatterns": ["/^Dockerfile$/"],
+      "matchStrings": ["ARG PYTHON_IMAGE=(?<depName>[^:]+):(?<currentValue>[^@]+)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

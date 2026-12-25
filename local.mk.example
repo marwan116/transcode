@@ -1,0 +1,5 @@
+# Copy to local.mk (gitignored). make reads it, so your project IDs stay out of the repo.
+PROJECT     = your-dev-project
+REGION      = us-central1
+# Set after infra/bootstrap; until then images and state stay in PROJECT.
+# OPS_PROJECT = transcode-ops-XXXX

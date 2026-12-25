@@ -1,23 +1,40 @@
-# Runbook for the learning project. Each target is one step in the current stage's runbook
-# (docs/stages/04-public.md). PROJECT defaults to the active gcloud project.
+# Runbook for the learning project, run from a laptop against dev (docs/stages/05-delivery.md).
+# staging and production change only through the release pipeline (.github/workflows/release.yml).
+#
+# Your IDs live in local.mk (gitignored; copy local.mk.example). Without it, PROJECT is the active
+# gcloud project and images and state stay in it, as in Stages 1-4.
 
+-include local.mk
+
+ENV     ?= dev
 PROJECT ?= $(shell gcloud config get-value project 2>/dev/null)
 REGION  ?= us-central1
-TAG     ?= $(shell git rev-parse --short HEAD)
+# The ops project holds the registry and the Terraform state (infra/bootstrap).
+OPS_PROJECT ?= $(PROJECT)
+# A tree with uncommitted changes gets a -dirty tag, so an image never claims a commit it isn't.
+TAG     ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- || echo -dirty)
 TF      := terraform -chdir=infra
-IMAGE   := $(REGION)-docker.pkg.dev/$(PROJECT)/transcode/app:$(TAG)
-TF_VARS := -var project_id=$(PROJECT) -var region=$(REGION)
+REPO    := $(REGION)-docker.pkg.dev/$(OPS_PROJECT)/transcode
+# Deploy order: consumers first (scripts/affected.py). Override to ship fewer, e.g. SERVICES=ui.
+SERVICES ?= finalizer worker splitter api ui
 TF_SA   := transcode-terraform@$(PROJECT).iam.gserviceaccount.com
+TF_VARS := -var-file=env/$(ENV).tfvars -var project_id=$(PROJECT) -var region=$(REGION) \
+  $(if $(filter dev,$(ENV)),-var terraform_service_account=$(TF_SA))
+# After bootstrap, builds run in ops as its Cloud Build account, with source staged in its bucket.
+BUILD_FLAGS := $(if $(filter-out $(PROJECT),$(OPS_PROJECT)), \
+  --service-account projects/$(OPS_PROJECT)/serviceAccounts/transcode-cloud-build@$(OPS_PROJECT).iam.gserviceaccount.com \
+  --gcs-source-staging-dir gs://$(OPS_PROJECT)-build-source/source)
 
 .PHONY: test test-cloud bootstrap infra-init infra-plan infra-apply image deploy upload verify teardown
 
 ## Local
 test:            ## Run the local evals (no GCP needed): pytest, then the UI's browser logic in node
+	uv lock --check
 	uv run pytest
 	node --test 'evals/ui/*.test.mjs'
 
 ## Infrastructure (Terraform)
-bootstrap:       ## Once per project: create transcode-terraform, the account Terraform acts as. Safe to rerun.
+bootstrap:       ## Once per dev project: create transcode-terraform, the account Terraform acts as. Safe to rerun.
 	gcloud services enable iam.googleapis.com iamcredentials.googleapis.com cloudresourcemanager.googleapis.com \
 	  serviceusage.googleapis.com cloudbilling.googleapis.com --project $(PROJECT)
 	gcloud iam service-accounts describe $(TF_SA) --project $(PROJECT) >/dev/null 2>&1 || \
@@ -36,21 +53,28 @@ bootstrap:       ## Once per project: create transcode-terraform, the account Te
 	  test -z "$$billing" || gcloud billing accounts add-iam-policy-binding $${billing#billingAccounts/} \
 	  --member serviceAccount:$(TF_SA) --role roles/billing.costsManager >/dev/null
 
-infra-init:      ## Download providers
-	$(TF) init
+infra-init:      ## Point Terraform at ENV's state in the ops bucket. MIGRATE=1 moves a local state there first.
+	$(TF) init $(if $(MIGRATE),-migrate-state,-reconfigure) \
+	  -backend-config=bucket=$(OPS_PROJECT)-tfstate -backend-config=prefix=env/$(ENV)
 
-infra-plan:      ## Show what would change (needs gcloud auth and PROJECT). Uses the same variables as infra-apply.
+infra-plan:      ## Show what would change in ENV. Uses the same variables as infra-apply.
 	$(TF) plan $(TF_VARS)
 
-infra-apply:     ## Create or update the stack. On a fresh project the services run a placeholder image until make deploy.
+infra-apply:     ## Create or update ENV's stack. A new service runs a placeholder image until make deploy.
 	$(TF) apply $(TF_VARS)
 
-## Image and deploy
-image:           ## Build the shared app image in Cloud Build and push it to Artifact Registry
-	gcloud builds submit --project $(PROJECT) --config cloudbuild.yaml --substitutions _IMAGE=$(IMAGE) .
+## Images and deploy
+image:           ## Build, check and push one image per service in SERVICES (Cloud Build)
+	gcloud builds submit --project $(OPS_PROJECT) --config cloudbuild.yaml $(BUILD_FLAGS) \
+	  --substitutions "_REPO=$(REPO),_TAG=$(TAG),_SERVICES=$(SERVICES)" .
 
-deploy: image    ## Point all five services at the new image
-	$(TF) apply $(TF_VARS) -var image=$(IMAGE)
+deploy: image    ## Point each service in SERVICES at its new image, by digest. Terraform leaves the image alone.
+	for s in $(SERVICES); do \
+	  digest=$$(gcloud artifacts docker images describe $(REPO)/$$s:$(TAG) --project $(OPS_PROJECT) \
+	    --format 'value(image_summary.digest)') && \
+	  gcloud run deploy transcode-$$s --image $(REPO)/$$s@$$digest \
+	    --region $(REGION) --project $(PROJECT) --quiet || exit 1; \
+	done
 
 ## Run a job and check it
 upload:          ## As a fresh test user, create a job through the gateway and upload a synthetic video. Prints JOB= OWNER=.
@@ -72,5 +96,6 @@ verify:          ## Run every cloud eval on a job. Usage: make verify JOB=j-… 
 test-cloud: verify ## Alias for verify
 
 ## Tear down (run when you are done, to stop any cost)
-teardown:        ## Destroy every resource Terraform created
+teardown:        ## Destroy every resource Terraform created in ENV
+	@test "$(ENV)" = dev || { echo "teardown runs on dev only"; exit 1; }
 	$(TF) destroy $(TF_VARS)

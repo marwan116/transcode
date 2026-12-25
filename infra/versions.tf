@@ -1,10 +1,13 @@
 # Transcode stack: the pipeline, the job API behind API Gateway, and the web UI. See infra/SPEC.md.
 #
-# State is local and gitignored (terraform.tfstate). That is fine for a throwaway
-# project; move to a GCS backend if you want to learn about remote state.
+# One stack for every env (dev, staging, production), each in its own project. State lives in
+# the ops project's bucket under env/<name>; make infra-init and the release pipeline pass the
+# bucket and prefix (docs/stages/05-delivery/environments.md).
 
 terraform {
-  required_version = ">= 1.6"
+  required_version = ">= 1.6, < 2.0"
+
+  backend "gcs" {}
 
   required_providers {
     google = {
@@ -22,10 +25,11 @@ terraform {
   }
 }
 
-# Terraform acts as transcode-terraform, made once by make bootstrap. A service account
-# can add Firebase without the console, where a person must first accept Firebase's terms.
+# From a laptop (dev), Terraform acts as transcode-terraform, made once by make bootstrap. A service
+# account can add Firebase without the console, where a person must first accept Firebase's terms.
+# The pipeline already signs in as a service account (tf-staging, tf-production, tf-plan).
 locals {
-  terraform_sa = "transcode-terraform@${var.project_id}.iam.gserviceaccount.com"
+  terraform_sa = var.terraform_service_account != "" ? var.terraform_service_account : null
 }
 
 provider "google" {

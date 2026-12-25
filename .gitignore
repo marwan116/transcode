@@ -10,3 +10,10 @@ infra/*.tfstate
 infra/*.tfstate.*
 infra/terraform.tfvars
 infra/*.tfplan
+dist/
+infra/bootstrap/.terraform/
+infra/bootstrap/*.tfstate
+infra/bootstrap/*.tfstate.*
+infra/bootstrap/bootstrap.tfvars
+# local.mk holds your project IDs for make (see local.mk.example)
+local.mk

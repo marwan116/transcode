@@ -1,0 +1,8 @@
+# Step 3 of the bootstrap (infra/bootstrap/README.md): rename to backend.tf, then
+#   terraform init -migrate-state -backend-config=bucket=OPS_PROJECT-tfstate
+# to move this root's local state into the bucket it created.
+terraform {
+  backend "gcs" {
+    prefix = "bootstrap"
+  }
+}

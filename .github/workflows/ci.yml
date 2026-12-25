@@ -1,0 +1,171 @@
+# Pull request checks (docs/stages/05-delivery/ci.md). Branch protection requires the ci-ok job,
+# which passes only when every job below passed or was skipped on purpose.
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.13.8"
+  TERRAFORM_VERSION: "1.17.3"
+
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: uv lock --check
+
+  test:
+    needs: lock
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: uv sync --locked
+      - run: uv run pytest --ignore=evals/test_packaging.py
+      - run: node --test 'evals/ui/*.test.mjs'
+
+  packaging:
+    needs: lock
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest evals/test_packaging.py -v
+
+  affected:
+    runs-on: ubuntu-24.04
+    outputs:
+      services: ${{ steps.affected.outputs.services }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - id: affected
+        run: |
+          services=$(uv run --no-project python scripts/affected.py \
+            "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" --json)
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "affected: $services" >> "$GITHUB_STEP_SUMMARY"
+
+  # Built on the runner and checked, never pushed: PR jobs need no write access anywhere.
+  image:
+    needs: affected
+    if: needs.affected.outputs.services != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.affected.outputs.services) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: build
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          case "$SERVICE" in api|ui) target=web-final ;; *) target=media-final ;; esac
+          docker build --target "$target" --build-arg PACKAGE="$SERVICE" -t "pr/$SERVICE" .
+      - name: image evals
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          uv sync --locked
+          export "TRANSCODE_IMAGE_${SERVICE^^}=pr/$SERVICE"
+          uv run pytest -m image evals/test_image.py -k "$SERVICE" -v
+
+  terraform:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # sign in to Google Cloud as tf-plan
+      pull-requests: write # post the plan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      - name: validate
+        run: |
+          for root in infra infra/bootstrap; do
+            terraform -chdir=$root init -backend=false -input=false >/dev/null
+            terraform -chdir=$root validate
+          done
+      # Plans need the ops project (infra/bootstrap). Until then the job stops after validate.
+      - if: vars.WIF_PROVIDER != ''
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.SA_TF_PLAN }}
+      - if: vars.WIF_PROVIDER != ''
+        name: plan staging and production
+        env:
+          TF_VAR_billing_account_id: ${{ secrets.BILLING_ACCOUNT_ID }}
+          STAGING_PROJECT: ${{ vars.STAGING_PROJECT }}
+          PRODUCTION_PROJECT: ${{ vars.PRODUCTION_PROJECT }}
+        run: |
+          for env in staging production; do
+            project_var="${env^^}_PROJECT"
+            terraform -chdir=infra init -input=false -reconfigure \
+              -backend-config=bucket=${{ vars.OPS_PROJECT }}-tfstate -backend-config=prefix=env/$env >/dev/null
+            # -lock=false: tf-plan can read the state but not take its lock.
+            terraform -chdir=infra plan -input=false -no-color -lock=false \
+              -var-file=env/$env.tfvars -var project_id="${!project_var}" -var region=${{ vars.REGION }} \
+              > "plan-$env.txt" 2>&1 || { cat "plan-$env.txt"; exit 1; }
+          done
+      - if: vars.WIF_PROVIDER != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require("fs");
+            const marker = "<!-- terraform-plan -->";
+            const section = (env) => {
+              const text = fs.readFileSync(`plan-${env}.txt`, "utf8");
+              const summary = (text.match(/^(Plan:.*|No changes\..*)$/m) || ["(see the job log)"])[0];
+              return `<details><summary><b>${env}</b>: ${summary}</summary>\n\n\`\`\`\n${text.slice(-60000)}\n\`\`\`\n</details>`;
+            };
+            const body = [marker, "### Terraform plan", section("staging"), section("production")].join("\n\n");
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find((c) => c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });
+
+  ci-ok:
+    if: always()
+    needs: [lock, test, packaging, affected, image, terraform]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: every check passed
+        run: |
+          echo '${{ toJSON(needs) }}' | jq -e 'all(.[]; .result == "success" or .result == "skipped")'
