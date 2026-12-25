@@ -8,6 +8,18 @@ resolution-markers = [
     "python_full_version < '3.14'",
 ]
 
+[manifest]
+members = [
+    "transcode",
+    "transcode-adapters",
+    "transcode-api",
+    "transcode-contracts",
+    "transcode-finalizer",
+    "transcode-splitter",
+    "transcode-ui",
+    "transcode-worker",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.7"
@@ -1233,9 +1245,11 @@ name = "transcode"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "fastapi" },
-    { name = "google-cloud-storage" },
-    { name = "uvicorn" },
+    { name = "transcode-api" },
+    { name = "transcode-finalizer" },
+    { name = "transcode-splitter" },
+    { name = "transcode-ui" },
+    { name = "transcode-worker" },
 ]
 
 [package.dev-dependencies]
@@ -1244,16 +1258,14 @@ dev = [
     { name = "pytest" },
     { name = "static-ffmpeg" },
 ]
-gcp = [
-    { name = "google-cloud-firestore" },
-    { name = "google-cloud-pubsub" },
-]
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", specifier = ">=0.115" },
-    { name = "google-cloud-storage", specifier = ">=2.18" },
-    { name = "uvicorn", specifier = ">=0.30" },
+    { name = "transcode-api", editable = "services/api" },
+    { name = "transcode-finalizer", editable = "services/finalizer" },
+    { name = "transcode-splitter", editable = "services/splitter" },
+    { name = "transcode-ui", editable = "services/ui" },
+    { name = "transcode-worker", editable = "services/worker" },
 ]
 
 [package.metadata.requires-dev]
@@ -1262,9 +1274,124 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "static-ffmpeg", specifier = ">=2.13" },
 ]
-gcp = [
+
+[[package]]
+name = "transcode-adapters"
+version = "0.1.0"
+source = { editable = "libs/adapters" }
+dependencies = [
+    { name = "google-auth" },
+    { name = "google-cloud-firestore" },
+    { name = "google-cloud-pubsub" },
+    { name = "google-cloud-storage" },
+    { name = "transcode-contracts" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "google-auth" },
     { name = "google-cloud-firestore", specifier = ">=2.19" },
     { name = "google-cloud-pubsub", specifier = ">=2.21" },
+    { name = "google-cloud-storage", specifier = ">=2.18" },
+    { name = "transcode-contracts", editable = "libs/contracts" },
+]
+
+[[package]]
+name = "transcode-api"
+version = "0.1.0"
+source = { editable = "services/api" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "transcode-adapters" },
+    { name = "transcode-contracts" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "transcode-adapters", editable = "libs/adapters" },
+    { name = "transcode-contracts", editable = "libs/contracts" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "transcode-contracts"
+version = "0.1.0"
+source = { editable = "libs/contracts" }
+
+[[package]]
+name = "transcode-finalizer"
+version = "0.1.0"
+source = { editable = "services/finalizer" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "transcode-adapters" },
+    { name = "transcode-contracts" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "transcode-adapters", editable = "libs/adapters" },
+    { name = "transcode-contracts", editable = "libs/contracts" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "transcode-splitter"
+version = "0.1.0"
+source = { editable = "services/splitter" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "transcode-adapters" },
+    { name = "transcode-contracts" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "transcode-adapters", editable = "libs/adapters" },
+    { name = "transcode-contracts", editable = "libs/contracts" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "transcode-ui"
+version = "0.1.0"
+source = { editable = "services/ui" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "transcode-adapters" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "transcode-adapters", editable = "libs/adapters" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
+name = "transcode-worker"
+version = "0.1.0"
+source = { editable = "services/worker" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "transcode-adapters" },
+    { name = "transcode-contracts" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115" },
+    { name = "transcode-adapters", editable = "libs/adapters" },
+    { name = "transcode-contracts", editable = "libs/contracts" },
+    { name = "uvicorn", specifier = ">=0.30" },
 ]
 
 [[package]]

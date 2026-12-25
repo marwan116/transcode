@@ -1,0 +1,13 @@
+[project]
+name = "transcode-contracts"
+version = "0.1.0"
+description = "Job, message and path contracts shared by every service"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv.build-backend]
+module-name = "contracts"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
