@@ -13,6 +13,7 @@ Evals define what "working" means. Each layer has a gate, a status, and a place 
 | L5 failure injection | duplicate delivery is idempotent; killed worker is redelivered; poison input reaches the DLQ | `evals/failure/` | planned, phase 2 |
 | L6 UI end-to-end | sign in, upload, poll to DONE; polling stops only at a terminal state | `evals/ui/` (Playwright) | planned, phase 2 |
 | L7 load | job p95 completion time; tasks/s per instance; gateway and API latency under burst | `evals/load/locustfile.py` | planned, phase 3 |
+| L8 delivery | lock is current; each service imports alone; affected-service mapping; image contents; contract fixtures still read; prod digest = staging digest | `evals/test_packaging.py`, `evals/test_affected.py`, `evals/test_image.py`, `evals/test_contract_compat.py`, `evals/test_rollout.py` | local evals pass; release checks not run yet, [Stage 5](../05-delivery.md) |
 
 ## Status diagram
 
@@ -24,6 +25,7 @@ Evals define what "working" means. Each layer has a gate, a status, and a place 
          L5  ░░░░░░░░░░░░░░░░  planned       failure injection
          L6  ░░░░░░░░░░░░░░░░  planned       UI end-to-end
          L7  ░░░░░░░░░░░░░░░░  planned       load
+         L8  ████████░░░░░░░░  partial       delivery
 ```
 
 ## Pass criteria
