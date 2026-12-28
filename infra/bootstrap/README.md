@@ -8,8 +8,9 @@ cp bootstrap.tfvars.example bootstrap.tfvars      # fill in; gitignored
 terraform init
 terraform apply -var-file=bootstrap.tfvars         # 1. make everything, with local state
 
-mv backend.tf.example backend.tf                   # 2. move this state into the new bucket
-terraform init -migrate-state -backend-config=bucket=$(terraform output -raw state_bucket)
+bucket=$(terraform output -raw state_bucket)       # 2. move this state into the new bucket; read its name
+mv backend.tf.example backend.tf                   #    first, as output fails once the backend changes
+terraform init -migrate-state -backend-config=bucket=$bucket
 ```
 
 Then:
