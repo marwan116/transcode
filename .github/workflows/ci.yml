@@ -141,7 +141,10 @@ jobs:
             terraform -chdir=infra plan -input=false -no-color -lock=false \
               -var-file=env/$env.tfvars -var project_id="${!project_var}" -var region=${{ vars.REGION }} \
               > "plan-$env.txt" 2>&1 || { cat "plan-$env.txt"; exit 1; }
+            echo "::group::plan $env"; cat "plan-$env.txt"; echo "::endgroup::"
           done
+      # Comment only which resources change. GitHub masks secrets in the log, not in a comment,
+      # and the full plan contains the billing account ID.
       - if: vars.WIF_PROVIDER != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -151,10 +154,13 @@ jobs:
             const section = (env) => {
               const text = fs.readFileSync(`plan-${env}.txt`, "utf8");
               const summary = (text.match(/^(Plan:.*|No changes\..*)$/m) || ["(see the job log)"])[0];
-              return `<details><summary><b>${env}</b>: ${summary}</summary>\n\n\`\`\`\n${text.slice(-60000)}\n\`\`\`\n</details>`;
+              const changes = (text.match(/^ +# .+ (will|must) be .+$/gm) || []).map((line) => line.trim());
+              if (!changes.length) return `<b>${env}</b>: ${summary}`;
+              return `<details><summary><b>${env}</b>: ${summary}</summary>\n\n\`\`\`\n${changes.join("\n").slice(0, 30000)}\n\`\`\`\n</details>`;
             };
-            const body = [marker, "### Terraform plan", section("staging"), section("production")].join("\n\n");
             const { owner, repo } = context.repo;
+            const log = `[Full plans](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}) are in the terraform job's log.`;
+            const body = [marker, "### Terraform plan", section("staging"), section("production"), log].join("\n\n");
             const issue_number = context.issue.number;
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
             const mine = comments.find((c) => c.body.startsWith(marker));

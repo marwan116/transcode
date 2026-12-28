@@ -27,7 +27,7 @@ lock ──► test ──► packaging
 | `packaging` | `uv run pytest evals/test_packaging.py` | no |
 | `affected` | `uv run python scripts/affected.py $BASE $HEAD` → job matrix | no |
 | `image` | `docker build --target <base>-final --build-arg PACKAGE=<s>`, then `pytest -m image` against it; nothing is pushed | no |
-| `terraform` | `fmt -check -recursive`, `validate`, `plan` for staging and production, posted as one PR comment | yes, as `tf-plan` (read-only) |
+| `terraform` | `fmt -check -recursive`, `validate`, `plan` for staging and production; one PR comment lists the resources that change, and the job log has the full plans | yes, as `tf-plan` (read-only) |
 
 Cloud evals don't run on PRs; they run on staging after merge ([cd.md](cd.md)).
 
