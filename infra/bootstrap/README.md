@@ -5,11 +5,12 @@ Applied once, by a person with rights on the billing account. It makes the `ops`
 ```bash
 cd infra/bootstrap
 cp bootstrap.tfvars.example bootstrap.tfvars      # fill in; gitignored
+mv backend.tf backend.tf.off                       # no bucket yet, so start with local state
 terraform init
 terraform apply -var-file=bootstrap.tfvars         # 1. make everything, with local state
 
 bucket=$(terraform output -raw state_bucket)       # 2. move this state into the new bucket; read its name
-mv backend.tf.example backend.tf                   #    first, as output fails once the backend changes
+mv backend.tf.off backend.tf                       #    first, as output fails once the backend changes
 terraform init -migrate-state -backend-config=bucket=$bucket
 ```
 
