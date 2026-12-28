@@ -45,7 +45,7 @@ CI signs in to Google Cloud through Workload Identity Federation. GitHub issues 
 ```
 GitHub job ──OIDC token──► WIF pool "github" (ops) ──impersonate──► service account
                            provider condition:
-                           assertion.repository == "<owner>/transcode"
+                           assertion.repository_id == "<numeric ID>"
 ```
 
 | Service account | Roles | Who may impersonate |

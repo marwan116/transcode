@@ -29,9 +29,14 @@ variable "grant_budget_rights" {
   default     = true
 }
 
-variable "github_repository" {
-  description = "owner/name of the GitHub repository whose workflows may sign in."
+variable "github_repository_id" {
+  description = "Numeric ID of the GitHub repository whose workflows may sign in: gh api repos/OWNER/NAME --jq .id"
   type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "Give the numeric ID, not owner/name."
+  }
 }
 
 variable "region" {

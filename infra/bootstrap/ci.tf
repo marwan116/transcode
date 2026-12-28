@@ -2,7 +2,8 @@
 #
 #   GitHub job --OIDC token--> pool "github" --impersonate--> one of the accounts below
 #
-# The provider accepts tokens from this one repository only. Each account's
+# The provider accepts tokens from this one repository only, by its numeric ID: a name can be
+# taken over after a rename or delete, an ID is never reused. Each account's
 # workloadIdentityUser binding narrows that further, by branch or GitHub environment.
 
 resource "google_iam_workload_identity_pool" "github" {
@@ -19,13 +20,13 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   display_name                       = "GitHub OIDC"
 
   attribute_mapping = {
-    "google.subject"        = "assertion.sub"
-    "attribute.repository"  = "assertion.repository"
-    "attribute.ref"         = "assertion.ref"
-    "attribute.environment" = "assertion.environment"
-    "attribute.event_name"  = "assertion.event_name"
+    "google.subject"          = "assertion.sub"
+    "attribute.repository_id" = "assertion.repository_id"
+    "attribute.ref"           = "assertion.ref"
+    "attribute.environment"   = "assertion.environment"
+    "attribute.event_name"    = "assertion.event_name"
   }
-  attribute_condition = "assertion.repository == '${var.github_repository}'"
+  attribute_condition = "assertion.repository_id == '${var.github_repository_id}'"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
@@ -38,7 +39,7 @@ locals {
   # Who may act as each account. Branch and environment rules live in GitHub:
   # the production environment accepts deployments from main only (ci.md).
   ci_accounts = {
-    tf-plan       = { who = "${local.pool}/attribute.repository/${var.github_repository}", about = "Read-only Terraform plans on pull requests" }
+    tf-plan       = { who = "${local.pool}/attribute.repository_id/${var.github_repository_id}", about = "Read-only Terraform plans on pull requests" }
     ci-builder    = { who = "${local.pool}/attribute.ref/refs/heads/main", about = "Submits image builds from main" }
     deployer      = { who = "${local.pool}/attribute.ref/refs/heads/main", about = "Sets images and traffic on Cloud Run, from main" }
     tf-staging    = { who = "${local.pool}/attribute.ref/refs/heads/main", about = "Applies Terraform to staging, from main" }
