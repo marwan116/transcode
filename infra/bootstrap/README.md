@@ -16,6 +16,6 @@ terraform init -migrate-state -backend-config=bucket=$bucket
 
 Then:
 
-3. Set the GitHub repository variables from `terraform output` (names in `outputs.tf`), plus `OPS_PROJECT`, `STAGING_PROJECT`, `PRODUCTION_PROJECT` and `REGION`.
+3. Set up GitHub from the repo root: `infra/bootstrap/github.sh OWNER/REPO`. It sets the Actions variables, the billing secret, the `staging` and `production` environments and branch protection on `main`. Safe to rerun; `--dry-run` only prints.
 4. Move `dev`'s state into the bucket: `make infra-init ENV=dev MIGRATE=1` from the repo root.
 5. Apply `staging` and `production` once from the pipeline (or by hand as `tf-staging`, `tf-production`).
