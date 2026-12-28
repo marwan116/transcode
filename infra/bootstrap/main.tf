@@ -23,15 +23,17 @@ terraform {
   }
 }
 
+# API requests count against dev's quota: it already exists, and ops doesn't until this stack makes it.
+# This doesn't change which project or billing account pays for the resources.
 provider "google" {
   region                = var.region
-  billing_project       = var.ops_project_id
+  billing_project       = var.dev_project_id
   user_project_override = true
 }
 
 provider "google-beta" {
   region                = var.region
-  billing_project       = var.ops_project_id
+  billing_project       = var.dev_project_id
   user_project_override = true
 }
 
