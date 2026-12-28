@@ -18,6 +18,15 @@ variable "terraform_service_account" {
   default     = ""
 }
 
+variable "operator_email" {
+  description = <<-EOT
+    Account that signs in test users for the cloud evals. Empty means whoever runs Terraform.
+    The PR plan sets it to the env's applying account, as it runs as tf-plan.
+  EOT
+  type        = string
+  default     = ""
+}
+
 variable "max_worker_instances" {
   description = "Upper bound on worker instances. Caps spend and parallel transcodes."
   type        = number

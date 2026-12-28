@@ -76,6 +76,7 @@ resource "google_cloud_run_v2_service" "finalizer" {
     ignore_changes = [
       template[0].containers[0].image,
       traffic,
+      scaling, # Google fills in the service-level block; our limits are in template.scaling
       client,
       client_version,
     ]

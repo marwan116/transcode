@@ -132,14 +132,17 @@ jobs:
           TF_VAR_billing_account_id: ${{ secrets.BILLING_ACCOUNT_ID }}
           STAGING_PROJECT: ${{ vars.STAGING_PROJECT }}
           PRODUCTION_PROJECT: ${{ vars.PRODUCTION_PROJECT }}
+          STAGING_APPLIER: ${{ vars.SA_TF_STAGING }}
+          PRODUCTION_APPLIER: ${{ vars.SA_TF_PRODUCTION }}
         run: |
           for env in staging production; do
-            project_var="${env^^}_PROJECT"
+            project_var="${env^^}_PROJECT" applier_var="${env^^}_APPLIER"
             terraform -chdir=infra init -input=false -reconfigure \
               -backend-config=bucket=${{ vars.OPS_PROJECT }}-tfstate -backend-config=prefix=env/$env >/dev/null
             # -lock=false: tf-plan can read the state but not take its lock.
             terraform -chdir=infra plan -input=false -no-color -lock=false \
               -var-file=env/$env.tfvars -var project_id="${!project_var}" -var region=${{ vars.REGION }} \
+              -var operator_email="${!applier_var}" \
               > "plan-$env.txt" 2>&1 || { cat "plan-$env.txt"; exit 1; }
             echo "::group::plan $env"; cat "plan-$env.txt"; echo "::endgroup::"
           done
