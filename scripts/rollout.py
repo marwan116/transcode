@@ -9,6 +9,8 @@ release.json maps each service to its digest and the registry it came from:
 Services roll in deploy order, consumers first. With --steps, each service goes 0% -> each step
 -> 100%, checked by verify_rollout.py at every step. A failed check sends the traffic back to the
 revisions that served before, stops the release and exits non-zero. Nothing is rebuilt.
+A service still on Terraform's placeholder image goes straight to 100%: there is no earlier
+release to compare with or roll back to.
 """
 
 import argparse
@@ -23,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from affected import SERVICES  # noqa: E402
 
 CANARY_TAG = "canary"
+PLACEHOLDER_IMAGE = "us-docker.pkg.dev/cloudrun/container/hello"  # local.image in infra/apis.tf
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,15 @@ def rollback_flag(previous: dict[str, int]) -> str:
     return ",".join(f"{revision}={percent}" for revision, percent in previous.items())
 
 
+def is_placeholder(image: str) -> bool:
+    """True for Terraform's first image, with or without a tag or digest."""
+    return image.split("@")[0].split(":")[0] == PLACEHOLDER_IMAGE
+
+
+def revision_image(target: Target, revision: str) -> str:
+    return target.gcloud("revisions", "describe", revision, "--format", "value(spec.containers[0].image)").strip()
+
+
 def describe(target: Target, name: str) -> dict:
     return json.loads(target.gcloud("services", "describe", name, "--format", "json"))
 
@@ -61,9 +73,14 @@ def roll_service(target: Target, service: str, image: str, args: argparse.Namesp
         target.gcloud("deploy", name, "--image", image)
         return True
     previous = serving_revisions(describe(target, name))
+    baseline = max(previous, key=lambda r: previous[r])  # the revision serving the most traffic
+    if is_placeholder(revision_image(target, baseline)):
+        print(f"{name}: first release, no canary")
+        target.gcloud("deploy", name, "--image", image)
+        target.gcloud("services", "update-traffic", name, "--to-latest")
+        return True
     target.gcloud("deploy", name, "--image", image, "--no-traffic", "--tag", CANARY_TAG)
     revision = describe(target, name)["status"]["latestCreatedRevisionName"]
-    baseline = max(previous, key=lambda r: previous[r])  # the revision serving the most traffic
     for percent in args.steps:
         target.gcloud("services", "update-traffic", name, "--to-tags", f"{CANARY_TAG}={percent}")
         if not canary_is_healthy(target, name, revision, baseline, args):

@@ -1,10 +1,16 @@
 """L8: the rollout's decisions: when a canary passes, fails or waits, and what a rollback restores."""
 
+import json
+from argparse import Namespace
+
 import pytest
 
-from rollout import rollback_flag, serving_revisions
+import rollout
+from rollout import PLACEHOLDER_IMAGE, rollback_flag, serving_revisions
 from verify_rollout import MIN_REQUESTS, RevisionStats, digest_mismatches, judge
 
+NEW_IMAGE = "us-central1-docker.pkg.dev/ops/transcode/api@sha256:bbb"
+OLD_IMAGE = "us-central1-docker.pkg.dev/ops/transcode/api@sha256:aaa"
 BASELINE = RevisionStats(requests=500, errors_5xx=1, p95_ms=200.0)
 
 
@@ -55,3 +61,43 @@ def test_digest_mismatches_names_services_off_the_release():
     problems = digest_mismatches(release, running)
 
     assert [line.split(":")[0] for line in problems] == ["ui", "worker"]
+
+
+class FakeTarget:
+    """Records gcloud calls for one service whose serving revision runs the given image."""
+
+    def __init__(self, serving_image: str):
+        self.serving_image = serving_image
+        self.calls: list[tuple[str, ...]] = []
+
+    def gcloud(self, *args: str) -> str:
+        self.calls.append(args)
+        if args[:2] == ("revisions", "describe"):
+            return f"{self.serving_image}\n"
+        if args[:2] == ("services", "describe"):
+            return json.dumps({"status": {
+                "latestCreatedRevisionName": "transcode-api-00002",
+                "traffic": [{"revisionName": "transcode-api-00001", "percent": 100}],
+            }})
+        return ""
+
+
+@pytest.mark.parametrize(
+    ("serving_image", "canary_steps"),
+    [
+        (PLACEHOLDER_IMAGE, []),
+        (f"{PLACEHOLDER_IMAGE}@sha256:abc", []),
+        (OLD_IMAGE, [10, 50]),
+    ],
+)
+def test_only_a_service_on_the_placeholder_skips_the_canary(monkeypatch, serving_image: str, canary_steps: list[int]):
+    """A first release goes straight to 100%; a later one is checked at every step on the way."""
+    target = FakeTarget(serving_image)
+    checked = []
+    monkeypatch.setattr(rollout, "canary_is_healthy", lambda *args: checked.append(args) or True)
+
+    assert rollout.roll_service(target, "api", NEW_IMAGE, Namespace(steps=[10, 50]))
+
+    traffic = [call[3:] for call in target.calls if call[:2] == ("services", "update-traffic")]
+    assert traffic == [("--to-tags", f"canary={p}") for p in canary_steps] + [("--to-latest",)]
+    assert len(checked) == len(canary_steps)

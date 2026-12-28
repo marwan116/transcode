@@ -53,6 +53,8 @@ scripts/verify_rollout.py transcode-<s> --revision <new> --window 10m
 gcloud run services update-traffic transcode-<s> --to-latest
 ```
 
+   A service still on the placeholder image skips the canary and goes straight to 100%: there is no earlier release to compare with or roll back to.
+
 3. `scripts/verify_rollout.py --check-digests release.json` confirms each production service runs the staging digest.
 
 ## Rollout checks: `scripts/verify_rollout.py`
