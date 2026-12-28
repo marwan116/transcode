@@ -18,4 +18,5 @@ Then:
 
 3. Set up GitHub from the repo root: `infra/bootstrap/github.sh OWNER/REPO`. It sets the Actions variables, the billing secret, the `staging` and `production` environments and branch protection on `main`. Safe to rerun; `--dry-run` only prints.
 4. Move `dev`'s state into the bucket: `make infra-init ENV=dev MIGRATE=1` from the repo root.
-5. Apply `staging` and `production` once from the pipeline (or by hand as `tf-staging`, `tf-production`).
+5. Create the empty state of `staging` and `production`: `infra/bootstrap/init-states.sh OPS_PROJECT`. The PR plan can read state but not create it.
+6. Apply `staging` and `production` once from the pipeline (or by hand as `tf-staging`, `tf-production`).
