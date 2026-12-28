@@ -1,0 +1,17 @@
+[project]
+name = "transcode-finalizer"
+version = "0.1.0"
+description = "Joins transcoded segments into the final renditions"
+requires-python = ">=3.12"
+dependencies = ["transcode-adapters", "transcode-contracts", "fastapi>=0.115", "uvicorn>=0.30"]
+
+[tool.uv.sources]
+transcode-adapters = { workspace = true }
+transcode-contracts = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "finalizer"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

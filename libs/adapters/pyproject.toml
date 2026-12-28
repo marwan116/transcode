@@ -1,0 +1,16 @@
+[project]
+name = "transcode-adapters"
+version = "0.1.0"
+description = "GCS, Firestore and Pub/Sub adapters"
+requires-python = ">=3.12"
+dependencies = ["transcode-contracts", "google-auth", "google-cloud-storage>=2.18", "google-cloud-firestore>=2.19", "google-cloud-pubsub>=2.21"]
+
+[tool.uv.sources]
+transcode-contracts = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "adapters"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

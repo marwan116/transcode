@@ -1,10 +1,38 @@
-# Builds the shared app image in Cloud Build, so no local Docker daemon is needed.
+# Builds, checks and pushes one image per service. make image and CI both submit this file.
 # Usage (from the repo root):
-#   gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE=REGION-docker.pkg.dev/PROJECT/transcode/app:TAG .
+#   gcloud builds submit --config cloudbuild.yaml \
+#     --substitutions _REPO=REGION-docker.pkg.dev/PROJECT/transcode,_TAG=GIT_SHA,_SERVICES="api worker" .
+# Pushes $_REPO/<service>:$_TAG and :buildcache. Deploys use the digest, read back from the registry.
 substitutions:
-  _IMAGE: ""
+  _REPO: ""
+  _TAG: ""
+  _SERVICES: "api ui splitter worker finalizer"
+options:
+  env: ["DOCKER_BUILDKIT=1"]
+  # Required when the build runs as its own account (infra/bootstrap).
+  logging: CLOUD_LOGGING_ONLY
 steps:
-  - name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "Dockerfile", "-t", "${_IMAGE}", "."]
-images:
-  - "${_IMAGE}"
+  - id: build-check-push
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        for service in ${_SERVICES}; do
+          case "$$service" in
+            api|ui) target=web-final ;;
+            *) target=media-final ;;
+          esac
+          image="${_REPO}/$$service"
+          docker pull "$$image:buildcache" || true
+          docker build --target "$$target" --build-arg PACKAGE="$$service" \
+            --build-arg BUILDKIT_INLINE_CACHE=1 --cache-from "$$image:buildcache" \
+            -t "$$image:${_TAG}" -t "$$image:buildcache" .
+          # Stops before the push if the image breaks a rule in evals/image_probe.py.
+          docker run --rm -i --entrypoint python "$$image:${_TAG}" -I - "$$service" "$$target" < evals/image_probe.py
+          docker push "$$image:${_TAG}"
+          docker push "$$image:buildcache"
+        done
+timeout: 1800s

@@ -19,6 +19,13 @@ resource "google_identity_platform_config" "default" {
       enabled           = true
       password_required = false
     }
+    # Off is also the default. Stated because Google returns it, and every plan would try to remove it.
+    phone_number {
+      enabled = false
+    }
+  }
+  multi_tenant { # stated for the same reason
+    allow_tenants = false
   }
 
   depends_on = [google_firebase_project.default]
@@ -55,5 +62,10 @@ data "google_client_openid_userinfo" "operator" {
 resource "google_service_account_iam_member" "operator_signs_as_evals" {
   service_account_id = google_service_account.evals.name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "user:${data.google_client_openid_userinfo.operator.email}"
+  # The operator is a person on a laptop, or a service account in the pipeline.
+  member = "${endswith(local.operator, ".gserviceaccount.com") ? "serviceAccount" : "user"}:${local.operator}"
+}
+
+locals {
+  operator = var.operator_email != "" ? var.operator_email : data.google_client_openid_userinfo.operator.email
 }

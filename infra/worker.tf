@@ -67,10 +67,6 @@ resource "google_cloud_run_v2_service" "worker" {
       }
 
       env {
-        name  = "APP" # picks the service inside the shared image
-        value = "worker"
-      }
-      env {
         name  = "WORK_BUCKET"
         value = google_storage_bucket.work.name
       }
@@ -85,6 +81,17 @@ resource "google_cloud_run_v2_service" "worker" {
     }
   }
 
+
+  # The release pipeline sets the image and the traffic split (docs/stages/05-delivery/environments.md).
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].image,
+      traffic,
+      scaling, # Google fills in the service-level block; our limits are in template.scaling
+      client,
+      client_version,
+    ]
+  }
   depends_on = [google_project_service.apis]
 }
 

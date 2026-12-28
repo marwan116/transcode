@@ -2,15 +2,25 @@
 
 Bodies are UTF-8 JSON with sorted keys. Renaming a field breaks consumers,
 so change libs/contracts/SPEC.md first.
+
+Readers ignore fields they don't know. During a rollout an older revision reads
+what a newer one writes, so a new optional field must not break it
+(docs/stages/05-delivery/cd.md, contract compatibility).
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Any, Self
 
 
 def _encode(body: Any) -> str:
     return json.dumps(asdict(body), sort_keys=True)
+
+
+def _decode(cls: type, raw: str) -> dict[str, Any]:
+    """The body's fields that cls declares; unknown fields are dropped."""
+    known = {f.name for f in fields(cls)}
+    return {k: v for k, v in json.loads(raw).items() if k in known}
 
 
 @dataclass(frozen=True)
@@ -29,7 +39,7 @@ class TranscodeTask:
 
     @classmethod
     def from_json(cls, raw: str) -> Self:
-        return cls(**json.loads(raw))
+        return cls(**_decode(cls, raw))
 
 
 @dataclass(frozen=True)
@@ -41,4 +51,4 @@ class FinalizeJob:
 
     @classmethod
     def from_json(cls, raw: str) -> Self:
-        return cls(**json.loads(raw))
+        return cls(**_decode(cls, raw))

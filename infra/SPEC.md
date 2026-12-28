@@ -20,7 +20,7 @@ raw bucket ──Eventarc──► transcode-splitter ──► topic transcode-
                               topic finalize-jobs ──push──► transcode-finalizer
 ```
 
-- Five Cloud Run services, all from one image. `APP` picks which app runs. The three that run ffmpeg take one request per instance (2 vCPU, up to 600 s each). The API and UI take 80 at a time.
+- Five Cloud Run services, each from its own image, which sets `APP` itself. Terraform ignores each service's image and traffic split: `make deploy` and the release pipeline set those. The three that run ffmpeg take one request per instance (2 vCPU, up to 600 s each). The API and UI take 80 at a time.
 - API Gateway checks every API call's ID token against Identity Platform, then calls the API as `transcode-gateway`. Its config is rendered from `openapi.yaml.tftpl`.
 - Identity Platform signs people in with one-time links it emails, with Firebase hosting the link handler. Passwords are off. A browser API key, limited to the sign-in APIs, identifies the project.
 - Two buckets. Raw holds uploads and work holds everything else. Both delete objects after 7 days. Raw accepts browser uploads from the UI's origin only.
@@ -56,11 +56,13 @@ Only the UI is public. Every other service accepts only callers with a valid ide
 
 ## Rollout
 
-Terraform acts as `transcode-terraform`, a service account that `make bootstrap` creates once per project with gcloud. It is Owner of the project and may manage budgets on its billing account, and the person running Terraform may act as it. The `identity` provider alone keeps the person's own credentials, to read their email.
+One root serves `dev`, `staging` and `production`, each in its own project. State lives in the ops project's bucket (made by `infra/bootstrap/`) under `env/<name>`; `make infra-init ENV=…` and the release pipeline pass the bucket and prefix. `infra/.terraform.lock.hcl` is committed.
 
-The first apply runs Google's placeholder image, because the registry must exist before an image can be pushed to it. `make deploy` then builds the image, tags it with the commit's short SHA, and points all four services at it. Commit before deploying, so the tag matches the code.
+On `dev`, Terraform acts as `transcode-terraform` (`terraform_service_account`), a service account that `make bootstrap` creates once per project with gcloud. It is Owner of the project and may manage budgets on its billing account, and the person running Terraform may act as it. In the pipeline, Terraform signs in directly as `tf-staging` or `tf-production`. The `identity` provider alone keeps the caller's own credentials, to read their email: a person's on a laptop, the pipeline account's in CI.
 
-Settings live in a gitignored `terraform.tfvars`, with `terraform.tfvars.example` as the template. The ones that matter are `project_id`, `region`, the per-service instance caps, `max_delivery_attempts` (default 5), and the optional budget. Outputs give the gateway and UI URLs, the browser API key, the evals account, bucket names, service URLs and dead-letter subscriptions used by `make upload` and `make verify`.
+A new service starts on Google's placeholder image. `make deploy` builds one image per service, tags it with the commit SHA (`-dirty` for uncommitted changes), and points each service at its digest.
+
+Per-env settings live in `env/<name>.tfvars`, which hold no IDs. `project_id` and the billing account come from `make` (`local.mk`) or from GitHub variables. The ones that matter are `project_id`, `region`, the per-service instance caps, `max_delivery_attempts` (default 5), and the optional budget. Outputs give the gateway and UI URLs, the browser API key, the evals account, bucket names, service URLs and dead-letter subscriptions used by `make upload` and `make verify`.
 
 ## When things go wrong
 
@@ -80,10 +82,10 @@ Settings live in a gitignored `terraform.tfvars`, with `terraform.tfvars.example
 ## Decisions
 
 1. **Push, not pull.** Cloud Run scales on incoming requests, so push makes the backlog drive scale-out.
-2. **One image for every service.** One build, the same ffmpeg everywhere.
+2. **One image per service.** A UI change doesn't restart the pipeline, and only the media services carry ffmpeg ([images.md](../docs/stages/05-delivery/images.md)).
 3. **Raw uploads in their own bucket.** Eventarc filters by bucket only, and a shared bucket would trigger the splitter on its own writes.
 4. **`objectUser` on the work bucket.** Redelivered work overwrites objects, which needs delete. `objectAdmin` would add powers nothing uses.
-5. **Local state, force-destroyed buckets, and a named database deleted on teardown.** This is a throwaway learning project. Teardown must be one command, and it leaves the project's default database alone.
+5. **Force-destroyed buckets, and a named database deleted on teardown.** `dev` is a throwaway learning project. Teardown must be one command, and it leaves the project's default database alone. `make teardown` refuses any env but `dev`.
 6. **A fixed 90 s wait for the Eventarc agent.** It keeps a fresh apply to a single run. A separate bootstrap stack would also fix it, at the cost of a second stack.
 7. **The API signs as its own account.** Cloud Run has no key file, so signing goes through IAM.
 8. **The UI's URL is computed, not read.** The API and the sign-in domains need it, and the UI needs the gateway, which needs the API. Cloud Run's deterministic URL breaks the cycle.

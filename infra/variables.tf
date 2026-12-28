@@ -9,11 +9,19 @@ variable "region" {
   default     = "us-central1"
 }
 
-variable "image" {
+variable "terraform_service_account" {
   description = <<-EOT
-    Full image path shared by all three services, e.g. us-central1-docker.pkg.dev/PROJECT/transcode/app:TAG.
-    Leave empty on the first apply, before the image exists: a placeholder image is used, and
-    `make deploy` points the services at the real one.
+    Account the providers impersonate. dev sets transcode-terraform@PROJECT (made by make bootstrap).
+    Empty in the pipeline, which already signs in as its own Terraform account.
+  EOT
+  type        = string
+  default     = ""
+}
+
+variable "operator_email" {
+  description = <<-EOT
+    Account that signs in test users for the cloud evals. Empty means whoever runs Terraform.
+    The PR plan sets it to the env's applying account, as it runs as tf-plan.
   EOT
   type        = string
   default     = ""

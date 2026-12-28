@@ -1,10 +1,10 @@
-# Project-wide pieces: APIs, the image to run, and the Google-managed service agents.
+# Project-wide pieces: APIs, the first image, and the Google-managed service agents.
 #
 # Naming: every resource uses the "transcode-" prefix so a teardown is easy to spot.
 
 locals {
-  # Empty var.image on the first apply, before the registry holds an image.
-  image = var.image != "" ? var.image : "us-docker.pkg.dev/cloudrun/container/hello"
+  # A new service starts on this placeholder; make deploy or the release pipeline sets the real image.
+  image = "us-docker.pkg.dev/cloudrun/container/hello"
 
   apis = [
     "cloudresourcemanager.googleapis.com", # the provider reads project metadata through it; see bootstrap in the runbook

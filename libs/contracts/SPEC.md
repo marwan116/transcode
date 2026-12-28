@@ -40,6 +40,8 @@ Pub/Sub bodies are JSON:
 - `TranscodeTask` `{job_id, rendition, segment_index}`: one unit of work, from the splitter to a worker. Its `task_id` (`{rendition}-{index:05d}`) stays the same across redeliveries, which is how it gets counted once.
 - `FinalizeJob` `{job_id}`: "every task is done", from a worker to the finalizer. It may arrive more than once.
 
+Readers ignore fields they don't know, so a release can add an optional field while the previous release is still running. Each shape the previous release writes is kept in `evals/fixtures/messages/`, and `evals/test_contract_compat.py` checks that the current code still reads it ([cd.md](../../docs/stages/05-delivery/cd.md#contract-compatibility)).
+
 ## Storage layout
 
 The upload lands in the raw bucket at `{job}/source.mp4`; that's the only name that starts a job. Everything else lives in the work bucket under `{job}/`:

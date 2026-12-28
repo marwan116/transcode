@@ -10,13 +10,20 @@ Async video transcoding service on Google Cloud, built spec-first. An ephemeral 
 
 ```
 libs/contracts/       shared presets, message bodies, object keys
+libs/adapters/        Cloud Storage, Firestore and Pub/Sub behind small interfaces
 services/api/         job API: creates jobs, signs uploads, reports progress
+services/ui/          the web page
 services/splitter/    cut source into keyframe-aligned segments
 services/worker/      transcode one segment to one rendition
 services/finalizer/   concat segments into one MP4 per rendition
 scripts/run_local.py  the same pipeline on one machine, no GCP
 evals/                pytest evals for each layer
+infra/                the service stack, one Terraform root for dev, staging and production
+infra/bootstrap/      the ops project: registry, state, CI identities
+.github/workflows/    PR checks (ci.yml) and release (release.yml)
 ```
+
+Each lib and service is a package in one uv workspace with one `uv.lock`, and each service ships as its own image ([Stage 5](docs/stages/05-delivery.md)).
 
 ## Quickstart (local, no cloud)
 
@@ -27,6 +34,10 @@ uv run python scripts/run_local.py path/to/input.mp4 --work /tmp/transcode-run
 ```
 
 Tests use static ffmpeg from the `static-ffmpeg` package, so no system install is needed.
+
+## Shipping a change
+
+Open a pull request. `ci.yml` checks the lock, the evals, the affected images and the Terraform plan. A merge to `main` runs `release.yml`. It builds the affected services once and deploys them to staging, where the cloud evals run. After approval it rolls them into production in canary steps. The `make` targets drive your own `dev` project from a laptop.
 
 ## Workflow
 

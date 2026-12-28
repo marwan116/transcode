@@ -9,7 +9,8 @@ The system is built in stages. Each stage ends with a working, testable system, 
 | 2. Pipeline | Splitter on Eventarc, finalizer, outputs in GCS | an uploaded file produces an MP4 per rendition | done (gate passed 2026-12-06 on the Stage 3 stack): [02-pipeline.md](02-pipeline.md) |
 | 3. Jobs | API and Firestore state, progress counter | progress reaches 100% and matches the task count | done (gate passed 2026-12-06, job `j-09f2aaad68ecedb9`, image `82dc9db`): [03-jobs.md](03-jobs.md) |
 | 4. Public | Gateway with Firebase auth, UI, per-user limits | L4 and L6 evals pass | design: [04-public.md](04-public.md) |
-| 5. Scale | Load tests, failure injection | L5 and L7 targets met | planned |
+| 5. Delivery | uv workspace, per-service images, staging and production, CI/CD with canary rollout, pinned upgrades | P1–P7 gates in the stage doc | in progress: [05-delivery.md](05-delivery.md) |
+| 6. Scale | Load tests, failure injection, against staging | L5 and L7 targets met | planned |
 
 ## Working rules
 
